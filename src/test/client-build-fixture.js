@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { readdir } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { testBuild } from '@domstack/static'
+import { DomStack, testBuild } from '@domstack/static'
 import { JSDOM } from 'jsdom'
 
 /** @import { TestContext } from 'node:test' */
@@ -167,31 +168,24 @@ export async function fullSite (t) {
     assert.ok(!sitemap.includes(`${origin}/blog/2026/2025-retrospective/`))
   })
 
-  await t.test('native worker and PWA webmanifest build without generating a DOMStack manifest', async () => {
+  await t.test('native worker embeds a static precache without publishing the build manifest', async () => {
     const files = await readdir(build.dest, { recursive: true })
     assert.deepEqual(files.filter(file => /(?:^|\/)service-worker[^/]*\.js$/.test(file)), ['service-worker.js'])
-    assert.equal(build.results.domstackManifest, undefined, 'manifest generation is disabled, not just public JSON output')
+    const manifest = build.results.domstackManifest
+    assert.ok(manifest)
     await assert.rejects(build.readOutput('domstack-manifest.json'), { code: 'ENOENT' })
-    /** @type {{ name: string, start: () => void }[]} */
+    const worker = await build.readOutput('service-worker.js')
+    assert.ok(worker.includes(manifest.version))
+    assert.ok(worker.includes('/offline/'))
+    /** @type {string[]} */
     const listeners = []
-    /** @type {unknown[][]} */
-    const logs = []
-    runInNewContext(await build.readOutput('service-worker.js'), {
-      self: {
-        /** @param {string} name @param {() => void} start */
-        addEventListener (name, start) { listeners.push({ name, start }) },
-      },
-      console: {
-        /** @param {unknown[]} args */
-        log (...args) { logs.push(args) },
-      },
-      fetch: () => { assert.fail('Service worker must not fetch or precache') },
-      get caches () { return assert.fail('Service worker must not access CacheStorage') },
+    runInNewContext(worker, {
+      /** @param {string} name */
+      addEventListener (name) { listeners.push(name) },
     }, { timeout: 1000 })
-    assert.deepEqual(listeners.map(listener => listener.name), ['install'], 'no fetch interception or precaching')
-    assert.ok(listeners[0])
-    listeners[0].start()
-    assert.deepEqual(logs, [['Service worker installed']])
+    assert.deepEqual(listeners, ['install', 'activate', 'fetch', 'message'])
+    assert.ok(manifest.entries.some(entry => entry.url === '/offline/'))
+    assert.ok(!manifest.entries.some(entry => /^\/(api|admin|blog)(\/|$)/.test(entry.url)))
     const webmanifest = JSON.parse(await build.readOutput('manifest.webmanifest'))
     assert.equal(webmanifest.name, 'Breadcrum')
     assert.equal(webmanifest.start_url, '/bookmarks')
@@ -199,5 +193,36 @@ export async function fullSite (t) {
     assert.equal(webmanifest.share_target.method, 'GET')
     assert.equal(webmanifest.share_target.enctype, 'application/x-www-form-urlencoded')
     assert.ok(files.includes(webmanifest.icons[0].src.slice(1)))
+  })
+
+  await t.test('watch builds emit a cleanup-only service worker', async () => {
+    const dest = await mkdtemp(join(tmpdir(), 'breadcrum-watch-'))
+    const watcher = new DomStack(join(process.cwd(), 'src', 'client'), dest)
+    try {
+      const results = await watcher.watch({ serve: false })
+      assertSuccessful(results)
+      assert.equal(results.domstackManifest, undefined)
+      /** @type {Map<string, (event: { waitUntil: (promise: Promise<unknown>) => void }) => void>} */
+      const listeners = new Map()
+      const cacheNames = new Set(['breadcrum-static-pwa-precache-old', 'unrelated-cache'])
+      let unregistered = false
+      runInNewContext(await readFile(join(dest, 'service-worker.js'), 'utf8'), {
+        /** @param {string} name @param {(event: { waitUntil: (promise: Promise<unknown>) => void }) => void} listener */
+        addEventListener (name, listener) { listeners.set(name, listener) },
+        caches: { keys: async () => [...cacheNames], delete: (/** @type {string} */ name) => cacheNames.delete(name) },
+        registration: { unregister: async () => { unregistered = true } },
+      }, { timeout: 1000 })
+      assert.deepEqual([...listeners.keys()], ['install', 'activate'])
+      /** @type {Promise<unknown> | undefined} */
+      let activation
+      listeners.get('activate')?.({ waitUntil: (/** @type {Promise<unknown>} */ promise) => { activation = promise } })
+      assert.ok(activation)
+      await activation
+      assert.deepEqual([...cacheNames], ['unrelated-cache'])
+      assert.equal(unregistered, true)
+    } finally {
+      await watcher.stopWatching()
+      await rm(dest, { recursive: true, force: true })
+    }
   })
 }
