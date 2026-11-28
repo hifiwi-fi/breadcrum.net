@@ -1,254 +1,366 @@
 # Breadcrum sync API
 
-The delta endpoints and the opt-in write extensions described here are **alpha (unstable)**.
-They use the existing API authentication and bookmark, archive, and episode resources.
-Clients authenticate as the account owner with `Authorization: Bearer <token>`.
-The existing `POST /api/login` accepts `user` and `password` and returns a token.
+> **Status:** Alpha (unstable).
+> The delta endpoints and opt-in write extensions described here may change without notice.
 
-## What sync covers
+This document explains how offline-capable clients sync a Breadcrum library with the server.
+Sync builds on the existing API authentication and bookmark, archive, and episode routes rather than replacing them.
 
-The bookmark is the unit of replication.
-A bookmark upsert replaces the server copy of that bookmark and its complete tag, archive, and episode collections.
-Tag names are case-insensitive memberships, and archives and episodes have stable UUIDs.
-A child change refreshes the parent bookmark.
-When a child is deleted, remove it if the next projection of its surviving parent omits it.
-A bookmark delete removes the bookmark and its local descendants.
+## How sync works
 
-A bookmark projection has these fields:
+Sync has two halves:
 
-| Fields | Shape |
-| --- | --- |
-| `id`, `url` | UUID, URL |
-| `title`, `note`, `summary` | String or null |
-| `created_at`, `updated_at` | Date-time, nullable updated date-time |
-| `starred`, `toread`, `sensitive`, `done` | Booleans |
-| `archive_urls`, `tags` | URL array, tag name array |
-| `archives`, `episodes` | Complete arrays of child summaries |
+1. **Pulling changes (read):** First, download a full snapshot of the library using `/api/delta/bootstrap`.
+   After that, poll `/api/delta/changes` with an opaque cursor to receive only bookmarks that were added, updated, or deleted since your last sync.
+2. **Pushing changes (write):** Send writes to the normal bookmark and archive endpoints, adding an `Idempotency-Key` header with a client-generated UUID.
+   The server records a compact receipt alongside the write so you can safely retry after a dropped connection without duplicating work, and it compares edited fields individually so concurrent edits to different fields don't block each other.
 
-Archive summaries include ID, URL, title, site name, excerpt, byline, timestamps, extraction method, and processing flags.
-Episode summaries include ID, display title, timestamps, medium, author name, and processing flags.
-Fetch archive bodies and hydrated episode embeds through the existing authenticated resource reads.
-Feed records, private feed URLs, and media URLs stay outside the replication payload.
-A server-side feed deletion can remove episodes from surviving bookmarks through the bookmark cursor.
-The account’s sensitive bookmarks are included in pull responses, so clients apply their own visibility settings to local content, search, and counts.
-The [delta schemas](../src/routes/api/delta/sync-schemas.js) define the complete wire shape.
+### Authentication
 
-## Pull a library
+Authenticate as the account owner with `Authorization: Bearer <token>`.
+Use the existing `POST /api/login` endpoint (with `user` and `password`) to obtain a token.
+Every delta and keyed write response sets `Cache-Control: private, no-store`.
 
-Both read routes return `Cache-Control: private, no-store`.
-Both accept `per_page` from 1 to 200, with a default of 20.
-Treat cursors and page tokens as opaque, account-scoped values.
-A bootstrap page token and a changes cursor serve different routes.
+## What gets synced
 
-### Bootstrap
+The **bookmark** is the single unit of replication.
+When a bookmark changes—or when any of its tags, archives, or episodes change—the server sends the full bookmark record with its complete current lists of tags, archive summaries, and episode summaries.
+
+When you receive an `upsert` for a bookmark, replace your local server copy of that bookmark and all three child collections wholesale.
+If a tag, archive, or episode was deleted on the server, it simply disappears from the next `upsert` of its parent bookmark.
+If the bookmark itself was deleted, the server sends an explicit `delete` operation, and you should remove the bookmark and all of its local children.
+
+### Bookmark payload
+
+Each bookmark in a bootstrap or changes response has these fields (see [sync-schemas.js](../src/routes/api/delta/sync-schemas.js) for the full JSON Schema):
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id`, `url` | UUID, URL | Stable bookmark identifier and normalized URL |
+| `title`, `note`, `summary` | `string \| null` | User-editable text fields |
+| `created_at`, `updated_at` | ISO 8601 date-time | `updated_at` is nullable |
+| `starred`, `toread`, `sensitive`, `done` | `boolean` | Flags and server metadata-resolution status (`done`) |
+| `archive_urls` | `string[]` | External archive links (e.g., Wayback Machine) |
+| `tags` | `string[]` | Complete tag membership (case-insensitive names) |
+| `archives` | `object[]` | Complete list of archive summaries (ID, URL, title, site name, excerpt, byline, timestamps, extraction method, `ready`, `done`) |
+| `episodes` | `object[]` | Complete list of episode summaries (ID, display title, timestamps, medium, author name, `ready`, `done`) |
+
+### What stays out of sync payloads
+
+- **Heavy content:** Archive HTML/text bodies and hydrated episode oEmbeds are not included in delta pages.
+  Fetch them on demand through the existing authenticated archive and episode endpoints.
+- **Podcast feeds and media:** Feed records, private feed URLs, and media playback URLs are excluded.
+  However, if a user deletes a feed on the server and that cascades to delete episodes, the surviving parent bookmarks are marked dirty so the removed episodes disappear on the next pull.
+- **Sensitive visibility:** Pull responses always include the account's sensitive bookmarks.
+  Clients are responsible for applying their own "Show Sensitive" toggle to lists, search results, and tag counts.
+
+## Pulling a library
+
+Both pull routes accept `per_page` from `1` to `200` (default `20`).
+Treat all cursors and page tokens as opaque, account-scoped strings.
+Note that a bootstrap `page_token` and a changes `cursor` are different token types and cannot be swapped between routes.
+
+### Step 1: Bootstrap (initial download)
+
+Use bootstrap to build a fresh local baseline when a user first signs in, or when the server asks you to reset.
 
 1. Call `GET /api/delta/bootstrap` with no `page_token`.
-   Stage the returned `bookmarks` and save the first response’s `cursor`.
-2. While `next_page_token` is present, call the same route with `page_token=<next_page_token>` and stage the next page by bookmark ID.
-   A null token completes the scan.
-3. Catch up with `GET /api/delta/changes` from the saved cursor and apply those changes to the staged copy.
-   Publish the new local baseline after catch-up reaches a page with `has_more: false`.
+   Stage the returned `bookmarks` by ID and save the `cursor` from this first response.
+2. While `next_page_token` is not `null`, call `GET /api/delta/bootstrap?page_token=<next_page_token>` and stage each page of bookmarks.
+3. Once `next_page_token` is `null`, catch up by calling `GET /api/delta/changes?cursor=<saved_cursor>` and applying those changes to your staged copy until `has_more` is `false`.
+4. Swap the completed staged copy in as your new local baseline and save the final `next_cursor`.
 
-Bootstrap pages scan by bookmark UUID.
-Writes can commit between pages.
-The starting cursor lets catch-up account for edits, new bookmarks that sort behind the scan, and deletes that happened during bootstrap.
-When rebuilding a local baseline, retain the existing visible library until the staged copy is ready and preserve the local outbox.
+Example bootstrap response:
 
-### Changes
+```json
+{
+  "bookmarks": [
+    {
+      "id": "daaf1553-f414-4d85-a145-d19bd7dd1918",
+      "url": "https://example.org/reading-notes",
+      "title": "Reading notes",
+      "note": null,
+      "summary": null,
+      "created_at": "2026-04-01T12:00:00.000Z",
+      "updated_at": null,
+      "sensitive": false,
+      "starred": true,
+      "toread": false,
+      "done": true,
+      "archive_urls": [],
+      "tags": ["design"],
+      "archives": [],
+      "episodes": []
+    }
+  ],
+  "cursor": "opaque-changes-cursor",
+  "next_page_token": "opaque-bootstrap-token"
+}
+```
 
-Call `GET /api/delta/changes?cursor=<cursor>`.
-A response contains `changes`, `next_cursor`, and `has_more`.
-Each change has one of these shapes:
+**Why the catch-up step matters:** Bootstrap scans live bookmarks ordered by UUID, and writes can happen while you are paging through them.
+Because the first response captures a starting `cursor`, the catch-up pass automatically picks up any edits, deletes, or newly inserted bookmarks that sorted behind your scan position.
+When rebuilding an existing local library, keep showing the old library until the staged copy finishes catching up, and never discard your local outbox of pending edits.
 
-| `op` | Payload | Apply |
-| --- | --- | --- |
-| `upsert` | `bookmark` with a complete projection | Replace the server copy by bookmark UUID. |
-| `delete` | `bookmark_id` | Remove the server copy and its descendants. |
+### Step 2: Incremental changes
 
-Persist the page’s effects and `next_cursor` together.
-Continue with `next_cursor` until `has_more` is false, and use that cursor on the next poll.
-Persist the cursor even if the page has no changes.
-A caught-up poll can return the same cursor again.
+Once bootstrapped, poll `GET /api/delta/changes?cursor=<cursor>` whenever you want to sync.
 
-A changes window fixes its upper revision on the first page.
-Changes published beyond that bound are available in later windows.
-The API coalesces updates to each live bookmark and reads its current projection, so clients should apply state by ID and tolerate page replays.
-If a bookmark changes again before its page is read and its latest revision is above the bound, its newer state arrives in a later window.
-Keep a single active pull sequence per local library and ignore responses for a superseded request.
+Example changes response:
 
-| Response | Handling |
+```json
+{
+  "changes": [
+    {
+      "op": "upsert",
+      "bookmark": {
+        "id": "daaf1553-f414-4d85-a145-d19bd7dd1918",
+        "url": "https://example.org/reading-notes",
+        "title": "Updated reading notes",
+        "note": null,
+        "summary": null,
+        "created_at": "2026-04-01T12:00:00.000Z",
+        "updated_at": "2026-04-02T09:15:00.000Z",
+        "sensitive": false,
+        "starred": true,
+        "toread": false,
+        "done": true,
+        "archive_urls": [],
+        "tags": ["design", "reference"],
+        "archives": [],
+        "episodes": []
+      }
+    },
+    {
+      "op": "delete",
+      "bookmark_id": "569c41b1-051e-457a-aa12-9a79886be6dc"
+    }
+  ],
+  "next_cursor": "opaque-next-cursor",
+  "has_more": false
+}
+```
+
+For each page:
+
+- Apply every `upsert` (replace the local server copy by bookmark ID) and `delete` (remove the bookmark and its local descendants).
+- Persist the page's changes and `next_cursor` together in one local transaction.
+- Keep paging with `next_cursor` while `has_more` is `true`, and save the final `next_cursor` for your next poll—even if `changes` was empty.
+  When you are already caught up, the server may return the same cursor again.
+
+**Good to know when building a client:**
+
+- **Bounded windows:** The first page of a changes pass fixes an upper revision bound.
+  Any edits committed after that bound are held for the next pass, so a busy account won't keep you paging forever.
+- **Coalesced state:** The server only keeps the latest revision per live bookmark and reads its current row.
+  If a bookmark is edited again mid-pass and moves past the window bound, you will receive its newer state in the following pass.
+  Apply changes by ID and make sure your client tolerates replaying the same page.
+- **One pull at a time:** Run at most one active pull loop per local library and ignore responses for superseded cursors.
+
+### Handling pull errors
+
+| Status & code | What it means and what to do |
 | --- | --- |
-| `401` | Refresh account authentication before continuing. |
-| `400 invalid_sync_cursor` | Check token kind and account scope, or start a new bootstrap if the stored token is unusable. |
-| `410 sync_reset_required` | Stage a new bootstrap and preserve locally queued changes. |
+| `401` | The Bearer token is missing, invalid, or revoked. Prompt the user to re-authenticate while keeping local data and pending edits intact. |
+| `400 invalid_sync_cursor` | The token is malformed, belongs to a different account, or was sent to the wrong endpoint (e.g., a bootstrap token sent to `/changes`). Check your token handling, or start a fresh bootstrap if the stored cursor is unusable. |
+| `410 sync_reset_required` | The server invalidated this account's cursor generation. Stage a new bootstrap from scratch while preserving your local outbox. |
 
-## Opt in to retry-safe writes
+## Writing changes safely (idempotent writes)
 
-Successful delta responses advertise the supported write operations in `Breadcrum-Sync-Writes`.
-The current header lists `bookmark-edit, archive-capture, archive-delete`.
-A client should require an advertised operation before dispatching it automatically.
-In particular, a deployment without the extension may handle a write as an ordinary edit.
-Bookmark create and delete also accept keys on the server and are currently unadvertised.
+Mobile and desktop clients often lose connectivity mid-request.
+Without idempotency, retrying a timed-out request could create duplicate archives or overwrite a newer edit from another device.
 
-Use the existing write route with an `Idempotency-Key` header containing a client-generated UUID.
-The key opts in to the alpha receipt on that call.
-Requests without the key keep their ordinary behavior.
-Successful keyed requests return HTTP 200, `Cache-Control: private, no-store`, and a `sync` receipt.
+Breadcrum solves this by letting clients opt in to **retry-safe writes** on the existing resource endpoints using an `Idempotency-Key` header.
 
-Persist the chosen UUID, method, path, query options, and request body before the first attempt.
-After a lost response, send the same intent with the same UUID.
-Request object key order is immaterial, and array order must be preserved.
-The key is unique across all keyed writes of an account.
-Reusing it for a different intent returns HTTP 409.
-The original receipt is returned even if the resource has subsequently changed or been deleted.
+### Checking server capabilities
+
+Every successful delta response includes a `Breadcrum-Sync-Writes` header listing the write operations that the server currently advertises for automatic dispatch:
+
+```http
+Breadcrum-Sync-Writes: bookmark-edit, archive-capture, archive-delete
+```
+
+Clients should check that an operation is listed in this header before dispatching it automatically.
+Otherwise, an older deployment without the sync extension could treat the request as a normal unkeyed write.
+(The server also accepts `Idempotency-Key` for bookmark create and bookmark delete, though they are currently unadvertised.)
+
+### How `Idempotency-Key` works
+
+1. Before sending a write for the first time, generate a UUID and persist the full frozen request locally (UUID, HTTP method, path, query parameters, and JSON body).
+2. Send the request with `Idempotency-Key: <uuid>`.
+   Requests without this header keep their normal non-sync behavior.
+3. On success, the server returns `200 OK` with a JSON body containing a `sync` receipt object.
+4. If the network drops and you aren't sure whether the write succeeded, retry the **exact same request** with the **exact same UUID**.
+   The server returns the original receipt without executing the write a second time—even if the bookmark or archive was later modified or deleted.
+
+Keep these rules in mind:
+
+- Each `Idempotency-Key` is unique across all keyed writes for an account.
+- Reusing a UUID for a different request returns `409 Conflict`.
+- JSON object key order does not matter when the server checks for key reuse, but **array order must stay identical** on retries.
 
 ### Bookmark writes
 
-| Operation | Request | Receipt outcome |
+| Operation | Request | Possible `outcome` values |
 | --- | --- | --- |
-| Create | `PUT /api/bookmarks` with the normal create body and `update=false` (the default) | `created` or `existing`, with the canonical bookmark ID |
-| Edit | `PUT /api/bookmarks/:id` with requested scalar fields and their starting values under `sync.base` | `processed` or `bookmark_missing` |
-| Delete | Bodyless `DELETE /api/bookmarks/:id` | `deleted` or `bookmark_missing` |
+| **Create** | `PUT /api/bookmarks` with the normal create body (`update=false`, the default) | `created`, `existing` |
+| **Edit** | `PUT /api/bookmarks/:id` with new field values and `sync.base` (plus optional `sync.tags`) | `processed`, `bookmark_missing` |
+| **Delete** | Bodyless `DELETE /api/bookmarks/:id` | `deleted`, `bookmark_missing` |
 
-Bookmark receipts have `operation_id`, `bookmark_id`, `outcome`, `fields`, and `tags`.
-An already-existing bookmark found during create retains its server state.
-When a keyed create requests background resolution, the bookmark, job, and receipt commit together.
+All bookmark receipts share the shape `{ operation_id, bookmark_id, outcome, fields, tags }`.
 
-For an edit, send the new values at the top level and exactly the corresponding starting values under `sync.base`.
-Supported scalar fields are `title`, `note`, `summary`, `starred`, `toread`, and `sensitive`.
-Nullable text values preserve the difference between null and an empty string.
-A title may be null or a nonempty string.
+#### Creating a bookmark
 
-Send tag membership changes under `sync.tags` as objects with `name` and a boolean `present`.
-Include each case-insensitive membership once, with at most 200 per operation.
-A tag-only edit uses an empty `sync.base`.
-Tag receipts contain `applied` or `already_applied` in request order.
+Send a normal `PUT /api/bookmarks` request with `Idempotency-Key` (and `update=false`, the default).
+If the URL already exists in the account, the server leaves the existing bookmark untouched and returns `outcome: "existing"` along with its canonical `bookmark_id`.
+If the create requests background resolution (`meta`, `episode`, or `archive`), the bookmark row, background job, and sync receipt commit together in one transaction.
 
-Example body for a keyed bookmark edit:
+#### Editing a bookmark and handling conflicts
 
-```json
+Instead of blindly overwriting the whole bookmark, a keyed edit tells the server both **what you want** and **what you started from**.
+
+- Put the new scalar values at the top level of the JSON body.
+  Supported scalar fields are `title`, `note`, `summary`, `starred`, `toread`, and `sensitive`.
+  Nullable text fields preserve the distinction between `null` and `""`, and `title` must be either `null` or a non-empty string.
+- Put the exact starting values for those same scalar fields under `sync.base`.
+- Put tag additions and removals under `sync.tags` as `{ "name": "...", "present": true | false }` objects (each case-insensitive tag name at most once, up to 200 per request).
+  For a tag-only edit, send an empty `sync.base: {}`.
+
+Example edit request:
+
+```http
+PUT /api/bookmarks/daaf1553-f414-4d85-a145-d19bd7dd1918
+Authorization: Bearer <token>
+Idempotency-Key: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+Content-Type: application/json
+
 {
   "note": "My offline notes",
   "starred": true,
   "sync": {
-    "base": { "note": "Original notes", "starred": false },
-    "tags": [{ "name": "Reference", "present": true }]
+    "base": {
+      "note": "Original notes",
+      "starred": false
+    },
+    "tags": [
+      { "name": "Reference", "present": true }
+    ]
   }
 }
 ```
 
-Each edited scalar is compared atomically against the saved server value:
+In a single transaction, the server compares each edited scalar field against the current database value:
 
-| Server value | Disposition |
-| --- | --- |
-| Equals the requested value | `already_applied` |
-| Equals the starting value | `applied` |
-| Differs from both | `conflict` |
+| Current server value | Receipt disposition | What happened |
+| --- | --- | --- |
+| Matches your **requested** value | `already_applied` | No change needed; server already has what you wanted. |
+| Matches your **starting** (`base`) value | `applied` | Safe to update; server applied your new value. |
+| Differs from **both** | `conflict` | Another device changed this field; server kept its value untouched. |
 
-A conflict leaves the server value intact and independent fields can still apply.
-The client can retain the conflicting draft for review, pull the current server value, and submit a reviewed edit with a new key.
-A missing bookmark yields `bookmark_missing` and leaves the draft available on the client.
+Example receipt when `note` conflicted but `starred` and the tag succeeded:
+
+```json
+{
+  "sync": {
+    "operation_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+    "bookmark_id": "daaf1553-f414-4d85-a145-d19bd7dd1918",
+    "outcome": "processed",
+    "fields": {
+      "note": "conflict",
+      "starred": "applied"
+    },
+    "tags": ["applied"]
+  }
+}
+```
+
+Key takeaways:
+
+- **Partial success is normal:** A conflict on `note` does not block `starred` or tag changes in the same request.
+- **Tag dispositions** are returned in `tags` in the exact same order as `sync.tags`, each as `applied` or `already_applied`.
+- **Resolving conflicts:** Keep the conflicting draft locally, pull the latest server value, show both to the user, and submit the resolved value as a **new** operation with a new `Idempotency-Key`.
+- **Deleted remotely:** If the bookmark no longer exists on the server, the receipt returns `outcome: "bookmark_missing"` so the client can surface the user's unsent draft without recreating the deleted bookmark.
 
 ### Archive writes
 
-| Operation | Request | Receipt outcome |
+| Operation | Request | Possible `outcome` values |
 | --- | --- | --- |
-| Capture | `PUT /api/bookmarks/:id` with only `{"createArchive":true}` or `{"createArchive":{"url":"https://example.org/article"}}` in the body | `archive_created` or `bookmark_missing` |
-| Delete | Bodyless `DELETE /api/archives/:archive_id` | `archive_deleted` or `archive_missing` |
+| **Capture** | `PUT /api/bookmarks/:id` with only `{"createArchive": true}` or `{"createArchive": {"url": "https://example.org/article"}}` | `archive_created`, `bookmark_missing` |
+| **Delete** | Bodyless `DELETE /api/archives/:archive_id` | `archive_deleted`, `archive_missing` |
 
-Send the capture separately from other keyed bookmark edits.
-A true value captures the bookmark URL.
-A successful capture commits its archive ID, capture job, and receipt together.
-Pull the parent bookmark for subsequent processing status.
+Archive receipts have the shape `{ operation_id, bookmark_id, archive_id, outcome }`.
 
-Archive receipts have `operation_id`, `bookmark_id`, `archive_id`, and `outcome`.
-On capture with a missing parent, the archive ID is null.
-On deletion with a missing archive, the bookmark ID is null.
-A successful deletion is reflected in the next upsert of the surviving parent.
-Removing a device-local download takes no server write.
+- Send archive capture in its own keyed request, separate from other bookmark edits.
+  Passing `true` captures the bookmark's own URL.
+- A successful capture commits the archive row, capture job, and receipt together; pull the parent bookmark later to see processing status (`ready`, `done`).
+- If the parent bookmark is missing on capture, `archive_id` is `null`.
+  If the archive is missing on delete, `bookmark_id` is `null`.
+- A successful archive deletion appears as the archive disappearing from the next `upsert` of its parent bookmark.
+- Deleting a locally downloaded copy on a device does not require a server write.
 
-### Reconcile a write
+### Client reconciliation checklist
 
-Persist the receipt before removing the operation from the local queue.
-Pull from the last cursor to reconcile the canonical bookmark and child summaries, and preserve any conflicting field drafts separately.
-A receipt reports the result at write time, so the latest pull may already reflect a subsequent change.
-Use the canonical ID from a create receipt to remap any provisional reference.
-If delivery is uncertain, retry the frozen request and keep the key.
-If delivery is confirmed and refreshing the baseline fails, retry pull.
+After sending a keyed write:
 
-## Server consistency and retention
+1. **If the network fails or times out:** Keep the operation in your outbox and retry the exact same frozen request with the same `Idempotency-Key`.
+2. **Once you receive a `200` receipt:** Persist the receipt locally before removing the operation from your outbox.
+   If it was a create, remap any local provisional ID to the canonical `bookmark_id` from the receipt.
+   If any fields came back as `conflict`, save those drafts for user review.
+3. **Refresh your local baseline:** Pull from your last cursor via `GET /api/delta/changes` to bring in the canonical bookmark and child summaries.
+   (If that pull fails, retry the pull—never re-send the already-confirmed write.)
+   Keep in mind that a receipt reflects the state at write time, so the pull may already include newer edits made afterward.
 
-Migration [031](../migrations/031.do.sync-change-capture.sql) records changes from ordinary routes, background workers, and database cascades.
-Triggers collect changed resources in the source transaction.
-A deferred publisher locks each affected account’s revision head, assigns increasing revisions, and publishes the change index and tombstones before the same transaction commits.
-The head lock serializes publication for a given account, so a later commit cannot appear behind a revision that clients already passed.
-Read pages use a repeatable-read snapshot so the head, change index, and projections agree.
-A rolled-back write publishes no change.
+## How the server keeps sync consistent
 
-The change index keeps the latest revision per live bookmark.
-Typed tombstones keep hard-delete IDs for bookmarks, tags, archives, episodes, and feeds.
-Only bookmark tombstones are emitted as explicit delete operations on the wire.
-A child deletion refreshes any surviving parent projection that it changed.
+You don't need to know the database internals to use the API, but understanding the guarantees helps when reasoning about edge cases.
 
-Migration [032](../migrations/032.do.sync-mutation-receipts.sql) stores each keyed outcome with the domain write.
-Receipts store only operation IDs, affected resource IDs, outcomes, and dispositions.
-Tombstones and receipts are retained for the lifetime of the account and removed with it.
-Cursor keys are independent of login keys.
-Retaining a retired cursor key allows existing pages and cursors to survive a signing-key rotation.
-Incrementing the account’s cursor generation requires a fresh bootstrap without removing retained receipts.
+- **Commit-ordered revisions ([migration 031](../migrations/031.do.sync-change-capture.sql)):** Database triggers capture writes from normal API routes, background workers, and foreign-key cascades in the same transaction.
+  Just before commit, a deferred publisher locks the affected account's revision head, assigns strictly increasing revisions, and writes the change index and tombstones.
+  Because the lock is held until commit, a slower transaction can never become visible behind a revision a client already passed, and rolled-back transactions publish nothing.
+- **Consistent snapshots:** Both `/bootstrap` and `/changes` run inside `REPEATABLE READ` read-only transactions, so the revision head, change index, and bookmark rows always agree.
+- **Compact storage and lifetime retention ([migration 032](../migrations/032.do.sync-mutation-receipts.sql)):** The live change index stores only one row per changed bookmark.
+  Hard deletes are recorded in `sync_tombstones` (for bookmarks, tags, archives, episodes, and feeds), and keyed write outcomes are stored in `sync_mutation_receipts` with only IDs and dispositions—no bookmark text or tag names.
+  Both tombstones and receipts are kept for the lifetime of the account (and deleted when the account is deleted), so a device can stay offline for months and still resume cleanly.
+- **Key rotation and resets:** Cursor signing keys are stored separately from login JWT keys.
+  Retaining retired signing keys lets existing cursors keep working across key rotations.
+  If an account's cursor generation is incremented, clients receive `410 sync_reset_required` and re-bootstrap without losing retained write receipts.
 
-See the [sync integration suite](../src/routes/api/delta/sync.test.js) for executable examples of paging, conflicts, receipt replay, rollback, and cascades.
+For concrete, executable examples of paging, conflicts, receipt replay, rollbacks, and cascades, see [src/routes/api/delta/sync.test.js](../src/routes/api/delta/sync.test.js).
 
 ## Design alternatives and tradeoffs
 
 ### Change detection and ordering
 
-- **Timestamp cursor with an ID tie-breaker.** This could reuse `updated_at` and a composite index.
-  The tie-breaker orders equal timestamps but cannot account for transactions that commit after a client has passed their timestamp.
-  Hard deletes and changes to associated rows would still need explicit capture.
-- **Commit-ordered revisions per account (chosen).** A client can advance without a time overlap, and concurrent publishers for different accounts can proceed independently.
-  Triggers and a deferred publisher add database logic, and a busy account can contend on its revision head.
-- **Append-only change log.** An event per write preserves intermediate values for replay, audit, or other consumers.
-  It costs more storage and sends more changes to clients that need only the current library.
-  The current index coalesces updates and reconstructs the latest projection from the live rows.
-- **PostgreSQL logical decoding.** The database stream can provide commit ordering with fewer domain triggers.
-  A consumer would need durable offsets, replication-slot monitoring, and logic to translate row changes into account-scoped bookmark projections.
+- **Timestamp cursor with an ID tie-breaker:** Reuses `updated_at`, but cannot handle transactions that commit after a client has already passed their timestamp, and still requires separate tracking for hard deletes and child-table updates.
+- **Commit-ordered revisions per account (chosen):** Clients advance cleanly without time-overlap windows, and different accounts publish concurrently without blocking each other.
+  The tradeoff is extra trigger/publisher logic in Postgres and head-lock serialization for concurrent writes within the same account.
+- **Append-only change log:** Preserves every intermediate state for audit or replay, but uses more storage and sends redundant history to clients that only need current state.
+- **PostgreSQL logical decoding:** Reduces domain triggers, but adds operational overhead (replication slots, durable offsets, and translating raw row events into account-scoped bookmark projections).
 
-### Scope of the cursor and payload
+### Cursor and payload scope
 
-- **Bookmark projections (chosen).** One cursor carries tag membership and archive and episode metadata alongside the parent.
-  This simplifies bootstrap and lets a replacement list represent child removal.
-  A child-only update still resends the bookmark and its other summaries.
-- **Separate streams for each resource.** Independent cursors and compact payloads could help if child collections become large or clients subscribe to different resources.
-  The client would need to coordinate bootstrap, parent-child ordering, joins, and cascades across streams.
-  Library-wide tag management would also need stable tag IDs.
-- **Separate flag ID sets.** Compact sets of starred or unread bookmark IDs can make frequent flag-only refreshes cheap.
-  Each set introduces another sync boundary to reconcile with bookmark deletion, visibility, and the pending queue.
+- **Bookmark projections on one cursor (chosen):** Carrying tags, archives, and episodes on the parent bookmark simplifies bootstrap and lets a replacement list represent child deletion.
+  The tradeoff is that a child-only update resends the parent bookmark and its other summaries.
+- **Separate streams per resource:** Shrinks payloads when child collections grow large, but forces clients to coordinate multiple cursors, bootstrap ordering, joins, and cascades—and requires stable tag IDs.
+- **Separate flag ID sets (starred / unread):** Makes flag-only refreshes compact, but adds another sync boundary to reconcile against deletes, sensitive visibility, and pending edits.
 
 ### Write routing and retries
 
-- **Existing resource routes with `Idempotency-Key` (chosen).** Clients keep using the established resource URLs and a single place for the operation ID, including on bodyless deletes.
-  Each participating route needs an explicit receipt path that commits with the resource change.
-  Edit-specific starting values belong in the request body under `sync.base`.
-- **Dedicated mutation endpoint.** A single command envelope can simplify batching and make the offline protocol explicit.
-  It adds a second write entry point and needs shared domain logic to keep validation, authorization, and side effects aligned.
-- **Operation ID in the body.** A self-contained edit document can carry its ID alongside its starting and requested values.
-  Bodyless deletes would need a separate convention or a request body of their own.
-- **Ordinary requests with client retries.** This uses the existing API with minimal server changes.
-  A lost response leaves the client uncertain whether a capture or another side effect already happened, and a retry can apply an edit over newer server data.
+- **Existing resource routes with `Idempotency-Key` (chosen):** Reuses established URLs and gives every operation—including bodyless deletes—one consistent place for the operation ID.
+  Each participating route needs an explicit receipt path, and edits carry their starting values under `sync.base`.
+- **Dedicated mutation endpoint:** Simplifies batching and makes the offline protocol explicit, but creates a second write surface that must stay aligned with existing validation, auth, and side effects.
+- **Operation ID in the request body:** Keeps edit payloads self-contained, but breaks down for bodyless `DELETE` routes.
+- **Plain retries without receipts:** Requires minimal server changes, but a lost response leaves the client unable to tell whether a side effect (like an archive capture) already happened, and blind retries can clobber newer edits.
 
 ### Concurrent edits
 
-- **Last write wins.** This keeps the server and client simple and avoids prompting for review.
-  A late offline edit can overwrite a newer change to the same field.
-- **Whole-bookmark precondition.** A revision or ETag makes it easy to reject writes based on an older snapshot.
-  A change to an unrelated field, such as a star, can block a note edit that could otherwise have applied safely.
-- **Field-level comparison (chosen).** Independent scalar edits and tag memberships can apply while a genuinely conflicting value waits for review.
-  The client must retain starting values and handle partial receipts, and the server must compare and apply in one transaction.
+- **Last write wins:** Simplest to implement and requires no conflict UI, but a late offline edit silently overwrites newer changes.
+- **Whole-bookmark precondition (ETag / revision):** Easy to implement, but an unrelated change (like starring a bookmark) blocks a note edit that could have applied cleanly.
+- **Field-level comparison (chosen):** Independent scalar edits and tag memberships merge cleanly while genuine conflicts wait for user review.
+  The tradeoff is that clients must retain starting values and handle partial receipts, and the server must compare and apply atomically.
 
 ### Retention and recovery
 
-- **Account-lifetime tombstones and receipts (chosen).** A device can return after a long offline period and recover its deletes and write outcomes.
-  Storage grows with hard deletes and keyed operations, so retained rows carry compact metadata.
-- **Time-limited retention.** Expiry caps storage and may suit a service with a defined offline support window.
-  An expired cursor would require bootstrap, and an expired receipt would need an explicit recovery response so an uncertain old write cannot silently execute again.
+- **Account-lifetime tombstones and receipts (chosen):** Devices can return after arbitrarily long offline periods and still recover deletes and write outcomes.
+  Storage grows with hard deletes and keyed writes, so rows store compact metadata only.
+- **Time-limited retention:** Caps storage for a fixed offline window, but expired cursors force re-bootstraps and expired receipts require an explicit "outcome unknown" response so old retries cannot silently re-execute.
