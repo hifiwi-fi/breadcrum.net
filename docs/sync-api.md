@@ -69,11 +69,12 @@ Requests with the header execute inside a single transaction that stores a compa
 For bookmark edits, the client sends both the new values and the starting values it edited from (`sync.base`).
 The server compares each field atomically: unchanged fields apply cleanly, already-matching fields report `already_applied`, and genuinely diverging fields report `conflict` without blocking other fields in the same request.
 
-### 4. Account-lifetime retention
+### 4. Compact retention with a clean reset path
 
 Hard-delete tombstones and write receipts contain only IDs, timestamps, and dispositions—never bookmark text, HTML, or tag names.
-Because they are tiny, the server keeps them for the lifetime of the account (and cascades their deletion when the account is deleted).
-A device can sit in a drawer for a year, come back online, and still receive every delete and recover every uncertain write receipt.
+In alpha, both are retained for the lifetime of the account (and deleted when the account is deleted).
+Both tables record timestamps (`deleted_at` and `created_at`) so the server can introduce a bounded retention window later—pruning old tombstones and returning `410 sync_reset_required` for expired cursors—without a schema change.
+When a reset happens, staged bootstrap plus catch-up safely reconciles over the client's existing library: bookmarks deleted before the retention window disappear because they are absent from the staged baseline, bookmarks created during the scan arrive in catch-up, and pending local outbox edits stay intact.
 
 ## 5. Protocol specification
 
@@ -119,6 +120,9 @@ Each bookmark in a pull response carries these fields (see [sync-schemas.js](../
 | `tags` | `string[]` | Complete case-insensitive tag membership |
 | `archives` | `object[]` | Complete archive summaries (`id`, `url`, `title`, `site_name`, `excerpt`, `byline`, timestamps, `extraction_method`, `ready`, `done`) |
 | `episodes` | `object[]` | Complete episode summaries (`id`, `display_title`, timestamps, `medium`, `author_name`, `ready`, `done`) |
+
+Timestamp fields (`created_at`, `updated_at`, `published_time`) are ISO 8601 strings serialized directly from Postgres `timestamptz` and are not used for sync ordering or conflict comparison.
+Clients should preserve them as raw strings (or lossless parsed values) rather than round-tripping them through lossy date APIs.
 
 ### Pulling state
 
@@ -389,7 +393,7 @@ Existing tables are not altered structurally; one index is added to `bookmarks` 
 | `sync_heads` | Logged | `PK (owner_id)`; `generation > 0`; `revision >= 0`; **intentionally no FK to `users`** | Tracks each account's highest published `revision` and reset `generation`. Omitting an `ON DELETE CASCADE` FK to `users` ensures account deletion removes `sync_heads` through the deferred publisher in the same late lock order as normal writes. |
 | `sync_bookmark_changes` | Logged | `PK (owner_id, bookmark_id)`; `UNIQUE (owner_id, revision)`; `FK (owner_id) REFERENCES sync_heads ON DELETE CASCADE`; `revision > 0` | Compact live change index holding one row per changed live bookmark at its latest revision. Starts empty on migration because bootstrap scans `bookmarks` directly. |
 | `sync_tombstones` | Logged | `PK (owner_id, resource_type, resource_id)`; `FK (owner_id) REFERENCES sync_heads ON DELETE CASCADE`; `resource_type IN ('bookmark','tag','archive','episode','feed')`; `CHECK ((bookmark_id IS NOT NULL) = (resource_type IN ('archive','episode')))`; partial index `sync_bookmark_tombstones_by_revision` on `(owner_id, revision) WHERE resource_type = 'bookmark'` | Account-lifetime hard-delete log storing identifiers and revisions only. Bookmark tombstones are emitted as wire `delete` events; child tombstones record cascade history. |
-| `sync_mutation_receipts` | Logged | `PK (owner_id, operation_id)`; `FK (owner_id) REFERENCES users ON DELETE CASCADE`; `request_hash` 32 bytes (SHA-256); `receipt` JSON object | Account-lifetime idempotency receipts committed alongside keyed writes. `request_hash` detects `409` reuse of an `Idempotency-Key` with a different intent; `receipt` stores IDs and dispositions without bookmark text or tag names. |
+| `sync_mutation_receipts` | Logged | `PK (owner_id, operation_id)`; `FK (owner_id) REFERENCES users ON DELETE CASCADE`; `request_hash` 32 bytes (SHA-256); `receipt` JSON object; `created_at` | Idempotency receipts committed alongside keyed writes. `request_hash` detects `409` reuse of an `Idempotency-Key` with a different intent; `receipt` stores IDs and dispositions without bookmark text or tag names; `created_at` supports future retention pruning. |
 | `sync_pending_changes` | **Unlogged** | `PK (transaction_id, owner_id, resource_type, resource_id, is_delete)` | Transaction-local buffer written by capture triggers without taking account head locks. Deduplicates repeated touches to the same resource within one transaction (`ON CONFLICT DO NOTHING`) and is drained before commit. |
 | `sync_pending_transactions` | **Unlogged** | `PK (transaction_id)` | Holds at most one row per writing transaction (`ON CONFLICT DO NOTHING`) so the deferred publication trigger fires exactly once per transaction at commit. |
 
@@ -476,3 +480,4 @@ flowchart TD
 - **Pull endpoints** (`/api/delta/bootstrap` and `/api/delta/changes`) are implemented and cover bookmarks, tags, archive summaries, and episode summaries.
 - **Advertised writes:** `Breadcrum-Sync-Writes` currently advertises `bookmark-edit, archive-capture, archive-delete`.
 - **Unadvertised writes:** Keyed `PUT /api/bookmarks` (create) and `DELETE /api/bookmarks/:id` (delete) are implemented on the server and tested in [sync.test.js](../src/routes/api/delta/sync.test.js), and will be added to `Breadcrum-Sync-Writes` once ready for automatic client dispatch.
+- **Planned retention window:** Tombstones (`deleted_at`) and receipts (`created_at`) currently have no automatic expiry in alpha, but a bounded retention window (pruning old tombstones and returning `410 sync_reset_required` for older cursors) is planned before general availability.
