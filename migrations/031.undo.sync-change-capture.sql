@@ -17,6 +17,7 @@ drop function sync_capture_resource();
 drop function sync_queue_change(uuid, text, uuid, uuid, timestamptz);
 
 drop index sync_bookmarks_by_owner_and_id;
+drop table sync_mutation_receipts;
 drop table sync_pending_transactions;
 drop table sync_pending_changes;
 drop table sync_tombstones;
