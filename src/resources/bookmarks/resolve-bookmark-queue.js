@@ -39,7 +39,7 @@ export const resolveBookmarkJobName = 'resolve-bookmark'
  *
  * @typedef {{
  *   data: ResolveBookmarkData
- *   options?: SendOptions
+ *   options?: SendOptions | undefined
  * }} ResolveBookmarkRequest
  */
 

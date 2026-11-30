@@ -96,13 +96,37 @@ export async function putBookmark (fastify, _opts) {
         if (Object.keys(request.body).length !== 1) {
           return reply.badRequest('Send archive capture separately from other keyed bookmark edits.')
         }
-        const archiveURL = capture === true ? undefined : capture.url
+        let archiveURL = capture === true ? undefined : capture.url
         const normalize = request.query.normalize && !request.query.exact_url
+        // Normalize before opening the DB transaction so outbound network/cache I/O
+        // does not hold Postgres connections or row locks open.
+        if (archiveURL && normalize) {
+          try {
+            const normalized = await normalizeURL(new URL(archiveURL), {
+              cache: fastify.cache,
+              logger: request.log,
+            })
+            archiveURL = normalized.toString()
+          } catch {
+            return reply.badRequest('Invalid archive URL format')
+          }
+        }
         let created = false
         const sync = await fastify.pg.transact(client => withSyncReceipt(
-          client, fastify.httpErrors, ownerId, operationId,
-          ['archive_capture', bookmarkId, request.body, request.query], async id => {
-            const receipt = await syncArchiveCapture(client, fastify, request, bookmarkId, id, archiveURL, normalize)
+          client,
+          fastify.httpErrors,
+          ownerId,
+          operationId,
+          ['archive_capture', bookmarkId, request.body, request.query],
+          async id => {
+            const receipt = await syncArchiveCapture({
+              client,
+              fastify,
+              request,
+              bookmarkId,
+              operationId: id,
+              archiveURL,
+            })
             created = receipt.outcome === 'archive_created'
             return receipt
           }

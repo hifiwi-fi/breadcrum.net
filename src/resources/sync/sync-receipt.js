@@ -19,13 +19,17 @@ export const syncReceiptHeaders = /** @type {const} @satisfies {JSONSchema} */ (
 })
 
 /**
+ * Run a keyed sync write inside the caller's transaction with lifetime-bounded idempotency.
+ * Replays the stored receipt if `(ownerId, operationId)` already succeeded with the same `intent`,
+ * or fails with `409 Conflict` if the same key is reused for a different `intent`.
+ *
  * @template {object} T
- * @param {PgClient} client
- * @param {FastifyInstance['httpErrors']} errors
- * @param {string} ownerId
- * @param {string} operationId
- * @param {unknown} intent
- * @param {(id: string) => Promise<T>} apply
+ * @param {PgClient} client - Active PostgreSQL transaction client.
+ * @param {FastifyInstance['httpErrors']} errors - Fastify HTTP error constructors.
+ * @param {string} ownerId - Authenticated account UUID.
+ * @param {string} operationId - Client-supplied `Idempotency-Key` UUID.
+ * @param {unknown} intent - Canonical JSON-serializable descriptor of the write (operation kind, target ID, body, query) hashed in Postgres via `jsonb` to detect conflicting reuse of `operationId`.
+ * @param {(id: string) => Promise<T>} apply - Callback that executes the domain write and returns the receipt to persist.
  */
 export async function withSyncReceipt (client, errors, ownerId, operationId, intent, apply) {
   const id = operationId.toLowerCase()

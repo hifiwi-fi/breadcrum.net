@@ -11,6 +11,10 @@ import { tagProps } from '../../tags/schemas/tags-base.js'
 
 const id = /** @type {const} */ ({ type: 'string', format: 'uuid' })
 const flag = bookmarkProps.properties.starred
+
+/**
+ * Editable scalar bookmark fields permitted in keyed sync updates and their `sync.base` snapshot.
+ */
 const scalarProperties = /** @type {const} */ ({
   title: { ...bookmarkProps.properties.title, nullable: true, pattern: '^[^\\u0000]*$' },
   note: { ...bookmarkProps.properties.note, nullable: true, pattern: '^[^\\u0000]*$' },
@@ -48,7 +52,7 @@ export const bookmarkSyncUpdate = /** @type {const} @satisfies {JSONSchema} */ (
         base: editValues,
         tags: {
           type: 'array',
-          minItems: 1,
+          minItems: 0,
           maxItems: 200,
           items: {
             type: 'object',
@@ -66,8 +70,15 @@ export const bookmarkSyncUpdate = /** @type {const} @satisfies {JSONSchema} */ (
   ],
 })
 
+/**
+ * Per-field outcome of an atomic 3-way comparison between the saved DB value, `sync.base`, and the requested value.
+ */
 const disposition = /** @type {const} */ ({ enum: ['applied', 'already_applied', 'conflict'] })
 
+/**
+ * Retained receipt schema for keyed bookmark writes (`create`, `edit`, `delete`).
+ * Stores only operation/resource UUIDs, overall outcome, and per-field/tag dispositions—never bookmark text or tag names.
+ */
 export const bookmarkSyncReceipt = /** @type {const} @satisfies {JSONSchema} */ ({
   type: 'object',
   description: '**Alpha (unstable).** Retained outcome for a keyed request, including the bookmark ID and any field dispositions.',

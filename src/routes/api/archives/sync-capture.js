@@ -1,6 +1,5 @@
 import SQL from '@nearform/sql'
 import { createArchive } from '#resources/archives/archive-query-create.js'
-import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
 
 /**
  * @import { FastifyInstance, FastifyRequest } from 'fastify'
@@ -9,16 +8,26 @@ import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
  */
 
 /**
- * @param {PoolClient} client
- * @param {FastifyInstance} fastify
- * @param {FastifyRequest} request
- * @param {string} bookmarkId
- * @param {string} operationId
- * @param {string | undefined} archiveURL
- * @param {boolean} normalize
+ * Create a server-extracted archive snapshot for a bookmark and enqueue its pg-boss resolution job
+ * inside the caller's transaction, returning a sync receipt.
+ *
+ * @param {object} params
+ * @param {PoolClient} params.client
+ * @param {FastifyInstance} params.fastify
+ * @param {FastifyRequest} params.request
+ * @param {string} params.bookmarkId
+ * @param {string} params.operationId
+ * @param {string | undefined} params.archiveURL - Pre-normalized explicit archive URL, or `undefined` to capture the bookmark's own URL.
  * @returns {Promise<ArchiveSyncReceipt>}
  */
-export async function syncArchiveCapture (client, fastify, request, bookmarkId, operationId, archiveURL, normalize) {
+export async function syncArchiveCapture ({
+  client,
+  fastify,
+  request,
+  bookmarkId,
+  operationId,
+  archiveURL,
+}) {
   const ownerId = request.user.id
   /** @type {QueryResult<{url: string, title: string | null}>} */
   const result = await client.query(SQL`
@@ -31,14 +40,7 @@ export async function syncArchiveCapture (client, fastify, request, bookmarkId, 
     return { operation_id: operationId, bookmark_id: bookmarkId, archive_id: null, outcome: 'bookmark_missing' }
   }
 
-  let url = archiveURL ?? bookmark.url
-  if (archiveURL && normalize) {
-    try {
-      url = (await normalizeURL(new URL(archiveURL), { cache: fastify.cache, logger: request.log })).toString()
-    } catch {
-      throw fastify.httpErrors.badRequest('Invalid archive URL format')
-    }
-  }
+  const url = archiveURL ?? bookmark.url
 
   const archive = await createArchive({
     client,
