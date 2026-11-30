@@ -121,25 +121,28 @@ export async function putBookmarks (fastify, _opts) {
       const userId = request.user.id
       const operationId = request.headers['idempotency-key']
       const { update, meta, episode, archive, normalize, exact_url: exactUrl } = request.query
+      const {
+        url: submittedUrlString, title: submittedTitle, note, toread, sensitive,
+        starred, tags = [], archive_urls: archiveUrls = [], summary,
+      } = request.body
+
+      const shouldNormalize = exactUrl ? false : normalize
+      let submittedUrl
+      try {
+        submittedUrl = new URL(submittedUrlString)
+      } catch {
+        return reply.badRequest('Invalid URL format')
+      }
+
+      // Normalize before opening the DB transaction so outbound network/cache I/O
+      // does not hold Postgres connections or row locks open.
+      const workingUrl = shouldNormalize
+        ? await normalizeURL(submittedUrl, { cache: fastify.cache, logger: request.log })
+        : submittedUrl
+      const url = shouldNormalize ? workingUrl.toString() : submittedUrlString
 
       /** @param {PoolClient} client */
       async function storeBookmark (client) {
-        const {
-          url: submittedUrlString, title: submittedTitle, note, toread, sensitive,
-          starred, tags = [], archive_urls: archiveUrls = [], summary,
-        } = request.body
-        const shouldNormalize = exactUrl ? false : normalize
-        let submittedUrl
-        try {
-          submittedUrl = new URL(submittedUrlString)
-        } catch {
-          throw fastify.httpErrors.badRequest('Invalid URL format')
-        }
-
-        const workingUrl = shouldNormalize
-          ? await normalizeURL(submittedUrl, { cache: fastify.cache, logger: request.log })
-          : submittedUrl
-        const url = shouldNormalize ? workingUrl.toString() : submittedUrlString
         const lookup = { fastify, pg: client, ownerId: userId, url, sensitive: true, perPage: 1 }
         const existing = await getBookmark(lookup)
         if (existing) return /** @type {const} */ ({ created: false, bookmark: existing })
@@ -182,10 +185,18 @@ export async function putBookmarks (fastify, _opts) {
               resolveEpisode: episode,
               resolveArchive: archive,
               parentRequestId: request.id,
-              userProvidedMeta: { title: submittedTitle, tags, summary },
+              userProvidedMeta: {
+                // If submittedTitle is null, this is treated as a signal
+                // to resolve it when resolveBookmark is true.
+                title: submittedTitle,
+                tags,
+                summary,
+              },
             },
             // Receipt, bookmark, and queue insert commit together for a sync create.
-            ...(operationId ? { options: { db: { executeSql: (sql, values) => client.query(sql, values) } } } : {}),
+            options: operationId
+              ? { db: { executeSql: (sql, values) => client.query(sql, values) } }
+              : undefined,
           })
           if (operationId && !jobId) throw fastify.httpErrors.serviceUnavailable('Could not enqueue bookmark resolution.')
         }
@@ -216,6 +227,7 @@ export async function putBookmarks (fastify, _opts) {
           return reply.code(200).send({ status: 'nochange', site_url: siteUrl, data: result.bookmark })
         }
 
+        // Look up the newly created bookmark instead of trying to re-assemble it here.
         const bookmark = await getBookmark({ fastify, ownerId: userId, bookmarkId, sensitive: true, perPage: 1 })
         if (!bookmark) throw new Error('Bookmark was not created')
         return reply.code(201).send({ status: 'created', site_url: siteUrl, data: bookmark })
