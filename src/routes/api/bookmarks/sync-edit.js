@@ -10,9 +10,43 @@ import { bookmarkReceipt } from './sync-receipt.js'
  * @typedef {Required<BookmarkEditValues>} EditableBookmark
  */
 
+/**
+ * Scalar bookmark columns that support atomic 3-way conflict comparison in keyed sync edits.
+ */
 const scalarKeys = new Set(['title', 'note', 'summary', 'starred', 'toread', 'sensitive'])
 
 /**
+ * Validate a keyed bookmark edit payload before opening a database transaction.
+ * Returns an error message when invalid, or `null` when valid.
+ *
+ * @param {BookmarkSyncUpdate} body
+ * @returns {string | null}
+ */
+export function validateSyncEdit (body) {
+  const { sync, ...values } = body
+  if (!sync) return 'Idempotent edits require sync.base.'
+
+  const fields = Object.keys(values)
+  const baseFields = Object.keys(sync.base)
+  const tags = sync.tags ?? []
+
+  if (fields.length === 0 && tags.length === 0) {
+    return 'Supply at least one changed scalar field or tag membership edit.'
+  }
+
+  const hasInvalidScalarField = fields.some(field => !scalarKeys.has(field))
+  const hasMismatchedBase = baseFields.length !== fields.length ||
+    fields.some(field => !Object.hasOwn(sync.base, field))
+  if (hasInvalidScalarField || hasMismatchedBase) {
+    return 'Supply a starting value for each changed scalar field, and use sync.tags for tag changes.'
+  }
+
+  return null
+}
+
+/**
+ * Apply an idempotent per-field bookmark edit and tag membership diff inside an open transaction.
+ *
  * @param {PgClient} client
  * @param {FastifyInstance['httpErrors']} errors
  * @param {string} ownerId
@@ -21,15 +55,15 @@ const scalarKeys = new Set(['title', 'note', 'summary', 'starred', 'toread', 'se
  * @param {BookmarkSyncUpdate} body
  */
 export async function syncEdit (client, errors, ownerId, operationId, bookmarkId, body) {
+  const validationError = validateSyncEdit(body)
+  if (validationError) throw errors.badRequest(validationError)
+
   const { sync, ...values } = body
   if (!sync) throw errors.badRequest('Idempotent edits require sync.base.')
-  const fields = Object.keys(values)
   const tags = sync.tags ?? []
-  if ((!fields.length && !tags.length) || Object.keys(sync.base).length !== fields.length ||
-      fields.some(field => !scalarKeys.has(field) || !Object.hasOwn(sync.base, field))) {
-    throw errors.badRequest('Supply a starting value for each changed scalar field, and use sync.tags for tag changes.')
-  }
 
+  // Expand sync.tags in Postgres using citext so case-insensitive duplicate tag names
+  // are detected with the database's exact collation while preserving request order.
   /** @type {QueryResult<{ name: string, present: boolean, position: number, occurrences: number }>} */
   const tagIntents = await client.query(SQL`
     select name, present, position::integer, count(*) over (partition by name)::integer as occurrences
