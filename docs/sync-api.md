@@ -97,14 +97,6 @@ Passing the new `sync` object in `PUT /api/bookmarks/:id` without `Idempotency-K
 
 - Authenticate every request with `Authorization: Bearer <token>`.
 - All delta and keyed write responses return `Cache-Control: private, no-store`.
-- Successful delta responses advertise which keyed write operations are enabled for automatic client dispatch via the `Breadcrum-Sync-Writes` header:
-
-```http
-Breadcrum-Sync-Writes: bookmark-edit, archive-capture, archive-delete
-```
-
-Clients must check that an operation is listed in `Breadcrum-Sync-Writes` before dispatching it automatically.
-Otherwise, an older deployment that ignores `Idempotency-Key` could treat the request as a normal unkeyed write.
 
 ### Bookmark wire shape
 
@@ -478,6 +470,4 @@ flowchart TD
 ## 9. Rollout and current status
 
 - **Pull endpoints** (`/api/delta/bootstrap` and `/api/delta/changes`) are implemented and cover bookmarks, tags, archive summaries, and episode summaries.
-- **Advertised writes:** `Breadcrum-Sync-Writes` currently advertises `bookmark-edit, archive-capture, archive-delete`.
-- **Unadvertised writes:** Keyed `PUT /api/bookmarks` (create) and `DELETE /api/bookmarks/:id` (delete) are implemented on the server and tested in [sync.test.js](../src/routes/api/delta/sync.test.js), and will be added to `Breadcrum-Sync-Writes` once ready for automatic client dispatch.
-- **Planned retention window:** Tombstones (`deleted_at`) and receipts (`created_at`) currently have no automatic expiry in alpha, but a bounded retention window (pruning old tombstones and returning `410 sync_reset_required` for older cursors) is planned before general availability.
+- **Keyed writes** (`PUT /api/bookmarks`, `PUT /api/bookmarks/:id`, `DELETE /api/bookmarks/:id`, and `DELETE /api/archives/:archive_id`) are implemented and tested in [sync.test.js](../src/routes/api/delta/sync.test.js).
