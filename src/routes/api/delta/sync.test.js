@@ -6,6 +6,7 @@ import { config, createApp } from '#test/helper.js'
 import { integrationFixture } from '#test/integration-fixture.js'
 import { syncEdit } from '../bookmarks/sync-edit.js'
 import { withSyncReceipt } from '#resources/sync/sync-receipt.js'
+import { cleanupSyncState } from '#workers/sync/cleanup-sync-state.js'
 
 /**
  * @import { TestContext } from 'node:test'
@@ -668,6 +669,9 @@ test('delta sync against migrated PostgreSQL', { timeout: 45000 }, async t => {
       assert.equal(ordinary.json().data.id, receipt.bookmark_id)
       assert.equal(ordinary.json().sync, undefined)
 
+      const beforeDeleteSnapshot = await app.inject({ url: `${base}/bootstrap`, headers })
+      const staleCursor = /** @type {SyncBootstrap} */ (beforeDeleteSnapshot.json()).cursor
+
       const deleteUrl = `/api/bookmarks/${receipt.bookmark_id}`
       /** @param {string} key */
       const remove = key => app.inject({
@@ -682,6 +686,41 @@ test('delta sync against migrated PostgreSQL', { timeout: 45000 }, async t => {
       assert.equal((await remove(randomUUID())).json().sync.outcome, 'bookmark_missing')
       assert.deepEqual((await create()).json(), { sync: receipt })
       assert.equal((await tombstones(db, account.id)).filter(row => row.resource_id === receipt.bookmark_id).length, 1)
+
+      // Retention pruning: backdate the expired tombstone and create receipt past 90 days,
+      // keep a newer tombstone and delete receipt inside the window, and verify cursors
+      // behind min_revision receive 410 sync_reset_required.
+      const freshBookmarkId = await addBookmark(db, account.id, randomUUID())
+      await db.query('delete from bookmarks where id = $1', [freshBookmarkId])
+      const freshSnapshot = await app.inject({ url: `${base}/bootstrap`, headers })
+      const freshCursor = /** @type {SyncBootstrap} */ (freshSnapshot.json()).cursor
+
+      await db.query(`
+        update sync_tombstones
+        set deleted_at = now() - interval '91 days'
+        where owner_id = $1 and resource_type = 'bookmark' and resource_id = $2
+      `, [account.id, receipt.bookmark_id])
+      await db.query(`
+        update sync_mutation_receipts
+        set created_at = now() - interval '91 days'
+        where owner_id = $1 and operation_id = $2
+      `, [account.id, createId])
+
+      const cleanup = await cleanupSyncState({ pg: app.pg, logger: app.log, retentionDays: 90 })
+      assert.ok(cleanup.prunedTombstones >= 1)
+      assert.equal(cleanup.prunedReceipts, 1)
+      assert.equal(cleanup.updatedAccounts, 1)
+
+      assert.equal((await db.query('select 1 from sync_tombstones where owner_id = $1 and resource_id = $2', [account.id, receipt.bookmark_id])).rowCount, 0)
+      assert.equal((await db.query('select 1 from sync_tombstones where owner_id = $1 and resource_id = $2', [account.id, freshBookmarkId])).rowCount, 1)
+      assert.equal((await db.query('select 1 from sync_mutation_receipts where owner_id = $1 and operation_id = $2', [account.id, createId])).rowCount, 0)
+      assert.equal((await db.query('select 1 from sync_mutation_receipts where owner_id = $1 and operation_id = $2', [account.id, deleteId])).rowCount, 1)
+
+      const expiredPoll = await app.inject({ url: `${base}/changes?cursor=${staleCursor}`, headers })
+      assert.equal(expiredPoll.statusCode, 410, expiredPoll.body)
+      assert.equal(expiredPoll.json().code, 'sync_reset_required')
+      const currentPoll = await app.inject({ url: `${base}/changes?cursor=${freshCursor}`, headers })
+      assert.equal(currentPoll.statusCode, 200, currentPoll.body)
 
       await db.query('delete from users where id = $1', [account.id])
       assert.equal((await db.query('select 1 from sync_mutation_receipts where owner_id = $1', [account.id])).rowCount, 0)

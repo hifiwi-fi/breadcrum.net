@@ -9,9 +9,12 @@ import SQL from '@nearform/sql'
 
 /** @param {PgClient} client @param {string} ownerId */
 export async function readSyncState (client, ownerId) {
-  /** @type {QueryResult<{ generation: number, revision: string, id: string, secret: Buffer }>} */
+  /** @type {QueryResult<{ generation: number, revision: string, min_revision: string, id: string, secret: Buffer }>} */
   const result = await client.query(SQL`
-    select coalesce(h.generation, 1) as generation, coalesce(h.revision, 0)::text as revision, k.id, k.secret
+    select coalesce(h.generation, 1) as generation,
+      coalesce(h.revision, 0)::text as revision,
+      coalesce(h.min_revision, 0)::text as min_revision,
+      k.id, k.secret
     from sync_cursor_keys k left join sync_heads h on h.owner_id = ${ownerId}
     where k.active
   `)
@@ -19,7 +22,12 @@ export async function readSyncState (client, ownerId) {
   if (!row) throw new Error('The sync cursor signing key is missing.')
   /** @type {CursorKey} */
   const key = { id: row.id, secret: row.secret }
-  return { owner: { ownerId, generation: row.generation }, revision: row.revision, key }
+  return {
+    owner: { ownerId, generation: row.generation },
+    revision: row.revision,
+    minRevision: row.min_revision,
+    key,
+  }
 }
 
 /**

@@ -69,11 +69,11 @@ Requests with the header execute inside a single transaction that stores a compa
 For bookmark edits, the client sends both the new values and the starting values it edited from (`sync.base`).
 The server compares each field atomically: unchanged fields apply cleanly, already-matching fields report `already_applied`, and genuinely diverging fields report `conflict` without blocking other fields in the same request.
 
-### 4. Compact retention with a clean reset path
+### 4. Bounded retention with a clean reset path
 
 Hard-delete tombstones and write receipts contain only IDs, timestamps, and dispositions—never bookmark text, HTML, or tag names.
-In alpha, both are retained for the lifetime of the account (and deleted when the account is deleted).
-Both tables record timestamps (`deleted_at` and `created_at`) so the server can introduce a bounded retention window later—pruning old tombstones and returning `410 sync_reset_required` for expired cursors—without a schema change.
+A daily cleanup worker (`cleanup-sync-state`, defaulting to `SYNC_RETENTION_DAYS=90`) prunes tombstones and receipts older than the retention window and advances each affected account's `sync_heads.min_revision`.
+Any client polling with a cursor below `min_revision` receives `410 sync_reset_required` instead of silently missing a pruned delete.
 When a reset happens, staged bootstrap plus catch-up safely reconciles over the client's existing library: bookmarks deleted before the retention window disappear because they are absent from the staged baseline, bookmarks created during the scan arrive in catch-up, and pending local outbox edits stay intact.
 
 ## 5. Protocol specification
@@ -243,7 +243,7 @@ Client rules for applying changes:
 | --- | --- |
 | `401` | Token is invalid or revoked. Prompt the user to re-authenticate without discarding local data or pending edits. |
 | `400 invalid_sync_cursor` | Cursor is malformed, belongs to another account, or was sent to the wrong route. Fix token handling or re-bootstrap if the stored cursor is unusable. |
-| `410 sync_reset_required` | The server invalidated this account's cursor generation. Stage a fresh bootstrap while preserving the local outbox. |
+| `410 sync_reset_required` | The server invalidated this account's cursor generation or pruned tombstones past this cursor (`cursor < min_revision`). Stage a fresh bootstrap while preserving the local outbox. |
 
 ### Pushing state (idempotent writes)
 
@@ -382,7 +382,7 @@ Existing tables are not altered structurally; one index is added to `bookmarks` 
 | Table | Durability | Primary key / key constraints | Purpose |
 | --- | --- | --- | --- |
 | `sync_cursor_keys` | Logged | `PK (id)`; `secret` 32 bytes; partial unique index `sync_active_cursor_key` on `(active) WHERE active` | Stores HMAC-SHA256 signing keys for cursors and page tokens independently of login JWT keys. At most one key is active; retired keys remain so existing cursors survive rotation. Migration seeds one active key. |
-| `sync_heads` | Logged | `PK (owner_id)`; `generation > 0`; `revision >= 0`; **intentionally no FK to `users`** | Tracks each account's highest published `revision` and reset `generation`. Omitting an `ON DELETE CASCADE` FK to `users` ensures account deletion removes `sync_heads` through the deferred publisher in the same late lock order as normal writes. |
+| `sync_heads` | Logged | `PK (owner_id)`; `generation > 0`; `revision >= 0`; `0 <= min_revision <= revision`; **intentionally no FK to `users`** | Tracks each account's highest published `revision`, retention floor `min_revision`, and reset `generation`. Omitting an `ON DELETE CASCADE` FK to `users` ensures account deletion removes `sync_heads` through the deferred publisher in the same late lock order as normal writes. |
 | `sync_bookmark_changes` | Logged | `PK (owner_id, bookmark_id)`; `UNIQUE (owner_id, revision)`; `FK (owner_id) REFERENCES sync_heads ON DELETE CASCADE`; `revision > 0` | Compact live change index holding one row per changed live bookmark at its latest revision. Starts empty on migration because bootstrap scans `bookmarks` directly. |
 | `sync_tombstones` | Logged | `PK (owner_id, resource_type, resource_id)`; `FK (owner_id) REFERENCES sync_heads ON DELETE CASCADE`; `resource_type IN ('bookmark','tag','archive','episode','feed')`; `CHECK ((bookmark_id IS NOT NULL) = (resource_type IN ('archive','episode')))`; partial index `sync_bookmark_tombstones_by_revision` on `(owner_id, revision) WHERE resource_type = 'bookmark'` | Account-lifetime hard-delete log storing identifiers and revisions only. Bookmark tombstones are emitted as wire `delete` events; child tombstones record cascade history. |
 | `sync_mutation_receipts` | Logged | `PK (owner_id, operation_id)`; `FK (owner_id) REFERENCES users ON DELETE CASCADE`; `request_hash` 32 bytes (SHA-256); `receipt` JSON object; `created_at` | Idempotency receipts committed alongside keyed writes. `request_hash` detects `409` reuse of an `Idempotency-Key` with a different intent; `receipt` stores IDs and dispositions without bookmark text or tag names; `created_at` supports future retention pruning. |

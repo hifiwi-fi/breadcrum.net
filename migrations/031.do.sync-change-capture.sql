@@ -21,13 +21,15 @@ insert into sync_cursor_keys default values;
 create table sync_heads (
   owner_id uuid primary key,
   generation integer not null default 1 check (generation > 0),
-  revision bigint not null default 0 check (revision >= 0)
+  revision bigint not null default 0 check (revision >= 0),
+  min_revision bigint not null default 0 check (min_revision >= 0 and min_revision <= revision)
 );
 comment on table sync_heads is
   'One row per account with published sync state. The publisher locks this row after domain writes and cascades. Account deletion removes it through the same publisher to preserve lock ordering.';
 comment on column sync_heads.owner_id is 'Account ID used to scope cursors, publication locks, live changes, and tombstones.';
 comment on column sync_heads.generation is 'Cursor generation for this account. Increment to require clients holding older cursors to bootstrap again.';
 comment on column sync_heads.revision is 'Highest published account revision. Accounts with no head start at revision zero.';
+comment on column sync_heads.min_revision is 'Lowest revision whose tombstones are still retained. Cursors below this revision receive 410 sync_reset_required.';
 
 create table sync_bookmark_changes (
   owner_id uuid not null references sync_heads(owner_id) on delete cascade,
@@ -65,6 +67,9 @@ create index sync_bookmark_tombstones_by_revision
   on sync_tombstones (owner_id, revision)
   where resource_type = 'bookmark';
 comment on index sync_bookmark_tombstones_by_revision is 'Supports account-scoped delta scans over bookmark deletes ordered by revision.';
+
+create index sync_tombstones_by_deleted_at on sync_tombstones (deleted_at);
+comment on index sync_tombstones_by_deleted_at is 'Supports scheduled retention pruning of expired tombstones.';
 
 create index sync_bookmarks_by_owner_and_id on bookmarks (owner_id, id);
 comment on index sync_bookmarks_by_owner_and_id is 'Supports bootstrap keyset pagination by immutable bookmark ID within an account.';
@@ -335,4 +340,7 @@ comment on column sync_mutation_receipts.owner_id is 'Authenticated account that
 comment on column sync_mutation_receipts.operation_id is 'Stable UUID chosen by the client before its first upload attempt.';
 comment on column sync_mutation_receipts.request_hash is 'SHA-256 digest of the canonical request for detecting reuse of an operation ID with a different intent.';
 comment on column sync_mutation_receipts.receipt is 'Original outcome, affected IDs, and field dispositions, without bookmark text or tag names.';
-comment on column sync_mutation_receipts.created_at is 'Time the receipt was recorded, enabling future time-based retention pruning.';
+comment on column sync_mutation_receipts.created_at is 'Time the receipt was recorded, enabling scheduled retention pruning.';
+
+create index sync_mutation_receipts_by_created_at on sync_mutation_receipts (created_at);
+comment on index sync_mutation_receipts_by_created_at is 'Supports scheduled retention pruning of expired mutation receipts.';
