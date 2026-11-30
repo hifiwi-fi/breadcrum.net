@@ -27,6 +27,7 @@ Please see the following sections for more information about Breadcrum.
 - 🙊 [Social Media](./social/)
 - 🚦 [Status](https://breadcrum.betteruptime.com)
 - ⌨️ [API](/openapi/)
+  - 🔄 [Sync API](./sync/)
 - 💸 [Donate](./donate/)
 - 👩‍⚖️ [Legal](/legal/)
 
