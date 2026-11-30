@@ -4,6 +4,7 @@
  * @import { ResolveBookmarkPgBossW } from '#resources/bookmarks/resolve-bookmark-queue.js'
  * @import { CleanupAuthTokensPgBossW } from '#resources/auth-tokens/cleanup-auth-tokens-queue.js'
  * @import { CleanupStaleResolutionsPgBossW } from '#resources/stale-resolutions/cleanup-stale-resolutions-queue.js'
+ * @import { CleanupSyncStatePgBossW } from '#resources/sync/cleanup-sync-state-queue.js'
  * @import { WorkHandler } from '#resources/pgboss/types.js'
  */
 import fp from 'fastify-plugin'
@@ -14,6 +15,7 @@ import { resolveArchiveQName } from '#resources/archives/resolve-archive-queue.j
 import { resolveBookmarkQName } from '#resources/bookmarks/resolve-bookmark-queue.js'
 import { cleanupAuthTokensQName } from '#resources/auth-tokens/cleanup-auth-tokens-queue.js'
 import { cleanupStaleResolutionsQName } from '#resources/stale-resolutions/cleanup-stale-resolutions-queue.js'
+import { cleanupSyncStateQName } from '#resources/sync/cleanup-sync-state-queue.js'
 import { getSentryUserFromPgBossJobData } from '#plugins/shared/sentry-user-context.js'
 
 import { makeEpisodePgBossP } from '#workers/episodes/index.js'
@@ -21,6 +23,7 @@ import { makeArchivePgBossP } from '#workers/archives/index.js'
 import { makeBookmarkPgBossP } from '#workers/bookmarks/index.js'
 import { makeAuthTokenCleanupP } from '#workers/auth-tokens/index.js'
 import { makeStaleResolutionCleanupP } from '#workers/stale-resolutions/index.js'
+import { makeSyncStateCleanupP } from '#workers/sync/index.js'
 
 export { pgbossEnvSchema } from './pgboss.env-schema.js'
 
@@ -34,6 +37,10 @@ export default fp(async function workerPlugin (fastify) {
     // Schedule stale resolution cleanup job (runs at 4 AM UTC daily)
     await boss.schedule(cleanupStaleResolutionsQName, '0 4 * * *', undefined, { tz: 'UTC' })
     fastify.log.info({ jobName: cleanupStaleResolutionsQName, schedule: '0 4 * * *' }, 'Scheduled stale resolution cleanup job')
+
+    // Schedule sync tombstone and receipt cleanup job (runs at 5 AM UTC daily)
+    await boss.schedule(cleanupSyncStateQName, '0 5 * * *', undefined, { tz: 'UTC' })
+    fastify.log.info({ jobName: cleanupSyncStateQName, schedule: '0 5 * * *' }, 'Scheduled sync state cleanup job')
 
     const maybeWrapWorker = fastify.config.SENTRY_DSN ? wrapWorkerWithSentryJobScope : passthroughWorker
 
@@ -67,6 +74,7 @@ export default fp(async function workerPlugin (fastify) {
 
     workers[cleanupAuthTokensQName] = []
     workers[cleanupStaleResolutionsQName] = []
+    workers[cleanupSyncStateQName] = []
 
     // Create auth token cleanup worker (scheduled job)
     /** @type {CleanupAuthTokensPgBossW} */
@@ -76,8 +84,13 @@ export default fp(async function workerPlugin (fastify) {
     /** @type {CleanupStaleResolutionsPgBossW} */
     const cleanupStaleResolutionsWorker = await boss.work(cleanupStaleResolutionsQName, track(maybeWrapWorker(cleanupStaleResolutionsQName, makeStaleResolutionCleanupP({ fastify }))))
 
+    // Create sync state retention cleanup worker (scheduled job)
+    /** @type {CleanupSyncStatePgBossW} */
+    const cleanupSyncStateWorker = await boss.work(cleanupSyncStateQName, track(maybeWrapWorker(cleanupSyncStateQName, makeSyncStateCleanupP({ fastify }))))
+
     workers[cleanupAuthTokensQName].push(cleanupAuthTokensWorker)
     workers[cleanupStaleResolutionsQName].push(cleanupStaleResolutionsWorker)
+    workers[cleanupSyncStateQName].push(cleanupSyncStateWorker)
   })
 
   // Register batch observable callback for pg-boss queue metrics

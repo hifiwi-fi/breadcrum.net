@@ -30,11 +30,11 @@ export default async function deltaRoutes (fastify) {
     const { page_token: token, per_page: pageSize } = request.query
     const result = await fastify.pg.transact(async client => {
       await client.query('set transaction isolation level repeatable read read only')
-      const { owner, revision, key } = await readSyncState(client, request.user.id)
+      const { owner, revision, minRevision, key } = await readSyncState(client, request.user.id)
       const prior = token ? await readCursor(client, key, owner, token) : null
       if (prior && prior.kind !== 'bootstrap') throw new SyncCursorError(400)
       const start = prior?.start ?? revision
-      if (BigInt(start) > BigInt(revision)) throw new SyncCursorError(410)
+      if (BigInt(start) < BigInt(minRevision) || BigInt(start) > BigInt(revision)) throw new SyncCursorError(410)
       const { bookmarks, nextId } = await readBootstrapPage(client, owner.ownerId, prior?.after ?? null, pageSize)
       return {
         bookmarks,
@@ -57,11 +57,13 @@ export default async function deltaRoutes (fastify) {
     const { cursor, per_page: pageSize } = request.query
     const result = await fastify.pg.transact(async client => {
       await client.query('set transaction isolation level repeatable read read only')
-      const { owner, revision, key } = await readSyncState(client, request.user.id)
+      const { owner, revision, minRevision, key } = await readSyncState(client, request.user.id)
       const prior = await readCursor(client, key, owner, cursor)
       if (prior.kind !== 'changes') throw new SyncCursorError(400)
       const bound = prior.bound ?? revision
-      if (BigInt(prior.after) > BigInt(bound) || BigInt(bound) > BigInt(revision)) throw new SyncCursorError(410)
+      if (BigInt(prior.after) < BigInt(minRevision) || BigInt(prior.after) > BigInt(bound) || BigInt(bound) > BigInt(revision)) {
+        throw new SyncCursorError(410)
+      }
       const page = await readChangesPage(client, owner.ownerId, prior.after, bound, pageSize)
       return {
         changes: page.changes,
