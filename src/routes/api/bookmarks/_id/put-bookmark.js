@@ -10,7 +10,7 @@ import { syncReceiptHeaders, withSyncReceipt } from '#resources/sync/sync-receip
 import { archiveSyncReceipt } from '#routes/api/archives/schemas/schema-archive-sync-receipt.js'
 import { syncArchiveCapture } from '#routes/api/archives/sync-capture.js'
 import { bookmarkSyncReceipt, bookmarkSyncUpdate } from '../schemas/bookmark-sync.js'
-import { syncEdit } from '../sync-edit.js'
+import { syncEdit, validateSyncEdit } from '../sync-edit.js'
 
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
@@ -69,6 +69,15 @@ export async function putBookmark (fastify, _opts) {
       },
       body: bookmarkSyncUpdate,
       response: {
+        400: {
+          type: 'object',
+          required: ['statusCode', 'error', 'message'],
+          properties: {
+            statusCode: { type: 'integer' },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
         409: { $ref: 'HttpError' },
         200: {
           type: 'object',
@@ -134,8 +143,20 @@ export async function putBookmark (fastify, _opts) {
         if (created) fastify.otel.archiveCounter.add(1)
         return reply.code(200).send({ sync })
       }
+      const editValidationError = validateSyncEdit(request.body)
+      if (editValidationError) {
+        return reply.code(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: editValidationError,
+        })
+      }
       const sync = await fastify.pg.transact(client => withSyncReceipt(
-        client, fastify.httpErrors, ownerId, operationId, ['edit', bookmarkId, request.body, request.query],
+        client,
+        fastify.httpErrors,
+        ownerId,
+        operationId,
+        ['edit', bookmarkId, request.body, request.query],
         id => syncEdit(client, fastify.httpErrors, ownerId, id, bookmarkId, request.body)
       ))
       return reply.code(200).send({ sync })

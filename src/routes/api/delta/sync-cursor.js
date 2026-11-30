@@ -7,18 +7,32 @@ import SQL from '@nearform/sql'
  * @typedef {{ id: string, secret: Buffer }} CursorKey
  * @typedef {{ ownerId: string, generation: number }} CursorOwner
  * @typedef {{ kind: 'bootstrap', after: string, start: string } | { kind: 'changes', after: string, bound: string | null }} Cursor
+ * @typedef {{ statusCode: 400 | 410, code: 'invalid_sync_cursor' | 'sync_reset_required', message: string }} CursorError
+ * @typedef {{ ok: true, cursor: Cursor } | { ok: false, error: CursorError }} ReadCursorResult
  */
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const revision = /^(0|[1-9][0-9]{0,18})$/
 const maxRevision = 9223372036854775807n
 
-export class SyncCursorError extends Error {
-  /** @param {400 | 410} statusCode */
-  constructor (statusCode) {
-    super(statusCode === 410 ? 'Start a fresh sync from bootstrap.' : 'Invalid sync cursor or page token.')
-    this.statusCode = statusCode
-    this.code = /** @type {const} */ (['invalid_sync_cursor', 'sync_reset_required'])[statusCode === 410 ? 1 : 0]
+/**
+ * Build a handled cursor error payload for HTTP `400` or `410` responses.
+ *
+ * @param {400 | 410} statusCode
+ * @returns {CursorError}
+ */
+export function cursorError (statusCode) {
+  if (statusCode === 410) {
+    return {
+      statusCode: 410,
+      code: 'sync_reset_required',
+      message: 'Start a fresh sync from bootstrap.',
+    }
+  }
+  return {
+    statusCode: 400,
+    code: 'invalid_sync_cursor',
+    message: 'Invalid sync cursor or page token.',
   }
 }
 
@@ -33,19 +47,23 @@ export function signCursor (key, owner, cursor) {
 }
 
 /**
+ * Verify and decode an opaque sync cursor or bootstrap page token.
+ *
  * @param {PgClient} client
  * @param {CursorKey} activeKey
  * @param {CursorOwner} owner
  * @param {string} token
- * @returns {Promise<Cursor>}
+ * @returns {Promise<ReadCursorResult>}
  */
 export async function readCursor (client, activeKey, owner, token) {
   const [version, id, payload, mac, ...extra] = token.split('.')
   if (version !== 'v1' || !id || !uuid.test(id) || !payload || !/^[\w-]+$/.test(payload) ||
-    !mac || !/^[\w-]{43}$/.test(mac) || extra.length) throw new SyncCursorError(400)
+    !mac || !/^[\w-]{43}$/.test(mac) || extra.length) {
+    return { ok: false, error: cursorError(400) }
+  }
   const key = id === activeKey.id ? activeKey : await getRetiredKey(client, id)
   if (!key || !timingSafeEqual(Buffer.from(mac), Buffer.from(signature(key, `v1.${id}.${payload}`)))) {
-    throw new SyncCursorError(400)
+    return { ok: false, error: cursorError(400) }
   }
 
   /** @type {unknown} */
@@ -53,21 +71,23 @@ export async function readCursor (client, activeKey, owner, token) {
   try {
     decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
   } catch {
-    throw new SyncCursorError(400)
+    return { ok: false, error: cursorError(400) }
   }
-  if (!Array.isArray(decoded) || decoded.length !== 5) throw new SyncCursorError(400)
+  if (!Array.isArray(decoded) || decoded.length !== 5) {
+    return { ok: false, error: cursorError(400) }
+  }
   const [ownerId, generation, kind, after, bound] = /** @type {unknown[]} */ (decoded)
-  if (ownerId !== owner.ownerId) throw new SyncCursorError(400)
-  if (generation !== owner.generation) throw new SyncCursorError(410)
+  if (ownerId !== owner.ownerId) return { ok: false, error: cursorError(400) }
+  if (generation !== owner.generation) return { ok: false, error: cursorError(410) }
 
   if (kind === 'bootstrap' && typeof after === 'string' && uuid.test(after) && isRevision(bound)) {
-    return { kind, after, start: bound }
+    return { ok: true, cursor: { kind, after, start: bound } }
   }
   if (kind === 'changes' && isRevision(after) &&
     (bound === null || (isRevision(bound) && BigInt(after) <= BigInt(bound)))) {
-    return { kind, after, bound }
+    return { ok: true, cursor: { kind, after, bound } }
   }
-  throw new SyncCursorError(400)
+  return { ok: false, error: cursorError(400) }
 }
 
 /** @param {unknown} value @returns {value is string} */
