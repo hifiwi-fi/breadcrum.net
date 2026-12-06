@@ -17,7 +17,7 @@
     "@domstack/static": "12.4.0",
     "@fastify/type-provider-json-schema-to-ts": "^5.0.1",
     "@playwright/test": "^1.65.1",
-    "@sentry/cli": "^3.8.2",
+    "@sentry/cli": "^4.0.1",
     "@types/common-tags": "^1.8.4",
     "@types/concat-stream": "^2.0.3",
     "@types/gunzip-maybe": "^1.4.3",
