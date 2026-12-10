@@ -1,0 +1,32 @@
+name: Propose Alpine base image updates
+
+on:
+  schedule:
+    - cron: '23 8 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-alpine-base-image
+  cancel-in-progress: false
+
+jobs:
+  propose-update:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Keep credentials so the workflow can push the PR branch.
+          persist-credentials: true
+          fetch-depth: 0
+
+      - name: Propose or refresh the Alpine update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/update-alpine.sh
