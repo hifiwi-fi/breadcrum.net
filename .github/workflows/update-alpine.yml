@@ -1,4 +1,4 @@
-name: Propose Alpine base image updates
+name: Propose Node and Alpine base image updates
 
 on:
   schedule:
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
 
-      - name: Propose or refresh the Alpine update
+      - name: Propose or refresh the Docker base image update
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/update-alpine.sh

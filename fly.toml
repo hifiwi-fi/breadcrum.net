@@ -16,7 +16,6 @@ swap_size_mb = 1024
     ENV = "production"
     HOST = "breadcrum.net"
     NODE_ENV = "production"
-    NODE_VERSION = "26"
     TRANSPORT = "https"
 
 [deploy]

@@ -1,7 +1,6 @@
 # syntax = docker/dockerfile:1
 
-ARG NODE_VERSION=26
-FROM node:${NODE_VERSION}-alpine3.24 AS base
+FROM node:26.15.0-alpine3.24 AS base
 
 LABEL maintainer="HifiWifi LLC"
 LABEL fly_launch_runtime="Fastify"

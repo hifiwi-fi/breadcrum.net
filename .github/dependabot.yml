@@ -52,3 +52,6 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 1
+    ignore:
+      # The scheduled image updater owns both versions in this tag.
+      - dependency-name: "node"

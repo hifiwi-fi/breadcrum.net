@@ -11,44 +11,44 @@ tag=$(python3 - "$images" <<'PY'
 from pathlib import Path
 import re
 import sys
-import tomllib
 
+pattern = r'([0-9]+)\.([0-9]+)\.([0-9]+)-alpine([0-9]+)\.([0-9]+)'
+base = re.compile(rf'^FROM node:{pattern} AS base$', re.M)
 dockerfile = Path('Dockerfile')
 source = dockerfile.read_text()
-node = re.findall(r'^ARG NODE_VERSION=([0-9]+)$', source, re.M)
-base = re.compile(r'^FROM node:\$\{NODE_VERSION\}-alpine([0-9]+\.[0-9]+) AS base$', re.M)
-alpine = base.findall(source)
-fly = tomllib.loads(Path('fly.toml').read_text())
-if len(node) != 1 or len(alpine) != 1 or fly['build']['args']['NODE_VERSION'] != node[0]:
-    raise SystemExit('Expected one pinned Node major (matching fly.toml) and one pinned Alpine branch')
+matches = list(base.finditer(source))
+if len(matches) != 1:
+    raise SystemExit('Expected exactly one Node image pinned to a full Node version and Alpine branch')
 
+current = tuple(map(int, matches[0].groups()))
 images = Path(sys.argv[1]).read_text()
-tags = (tag.strip() for line in images.splitlines() if line.startswith('Tags: ')
-        for tag in line.removeprefix('Tags: ').split(','))
-versions = [tuple(map(int, match.groups())) for tag in tags
-            if (match := re.fullmatch(rf'{node[0]}-alpine([0-9]+)\.([0-9]+)', tag))]
-if not versions:
-    raise SystemExit(f'No official Alpine branch tags found for Node {node[0]}')
+tags = (tag.strip() for line in images.splitlines() if line.startswith(('Tags: ', 'SharedTags: '))
+        for tag in line.split(': ', 1)[1].split(','))
+versions = [tuple(map(int, match.groups())) for tag in tags if (match := re.fullmatch(pattern, tag))]
+compatible = [v for v in versions if v[0] == current[0] and v[:3] >= current[:3] and v[3:] >= current[3:]]
+if not compatible:
+    raise SystemExit(f'No official Node {current[0]} Alpine tags found without downgrading Node or Alpine')
 
-latest = max(versions)
-if latest <= tuple(map(int, alpine[0].split('.'))):
-    print(f'Alpine {alpine[0]} is already up to date for Node {node[0]}', file=sys.stderr)
+# Prefer the newest Node release, then the newest Alpine branch available for it.
+latest = max(compatible)
+if latest == current:
+    print('The Docker base image is already up to date', file=sys.stderr)
     raise SystemExit(0)
 
-version = '.'.join(map(str, latest))
-dockerfile.write_text(base.sub(lambda m: m[0].replace(f'-alpine{alpine[0]}', f'-alpine{version}'), source))
-print(f'{node[0]}-alpine{version}')
+major, minor, patch, alpine_major, alpine_minor = latest
+version = f'{major}.{minor}.{patch}-alpine{alpine_major}.{alpine_minor}'
+dockerfile.write_text(base.sub(f'FROM node:{version} AS base', source))
+print(version)
 PY
 )
 if [ -z "$tag" ]; then
   exit 0
 fi
 
-version=${tag##*-alpine}
 branch=automation/update-alpine
 ref="refs/heads/$branch"
-title="Bump Docker base image to Alpine $version"
-body="Updates the pinned Alpine branch to $version using the official Docker image tag \`node:$tag\`. The Node major stays unchanged."
+title="Bump Docker base image to node:$tag"
+body="Updates the explicit Dockerfile pin to the official image \`node:$tag\` without changing the Node major."
 pr=$(gh pr list --base master --head "$branch" --state open --json number,title,body,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0] // {}')
 number=$(jq -r '.number // empty' <<< "$pr")
 
