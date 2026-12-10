@@ -33,6 +33,12 @@ fi
 
 export SENTRY_ORG SENTRY_RELEASE SENTRY_DEPLOY_NAME
 
+# v4 prefers stored OAuth unless explicitly told to use the supplied token.
+if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
+  export SENTRY_FORCE_ENV_TOKEN=1
+fi
+release_target="${SENTRY_ORG}/${SENTRY_RELEASE}"
+
 if command -v flyctl >/dev/null 2>&1; then
   flyctl=flyctl
 elif command -v fly >/dev/null 2>&1; then
@@ -42,8 +48,8 @@ else
   exit 1
 fi
 
-if ! pnpm exec sentry-cli info --no-defaults --quiet >/dev/null; then
-  echo "Sentry CLI is not authenticated. Run 'pnpm exec sentry-cli login' locally or set SENTRY_AUTH_TOKEN in CI." >&2
+if ! pnpm exec sentry auth status >/dev/null; then
+  echo "Sentry CLI auth check failed. Run 'pnpm run sentry:login' locally or check SENTRY_AUTH_TOKEN in CI." >&2
   exit 1
 fi
 
@@ -52,13 +58,10 @@ if ! node src/scripts/api/update-geoip-db.js; then
   echo "GeoIP database update failed; deploying with existing data if available." >&2
 fi
 
-# Repeating 'new' updates an existing release, including its project membership.
 echo "Preparing shared Sentry release ${SENTRY_RELEASE} for ${SENTRY_API_PROJECT} and ${SENTRY_WORKER_PROJECT}"
-pnpm exec sentry-cli releases new "${SENTRY_RELEASE}" \
-  --org "${SENTRY_ORG}" --project "${SENTRY_API_PROJECT}" --project "${SENTRY_WORKER_PROJECT}"
-pnpm exec sentry-cli releases set-commits "${SENTRY_RELEASE}" \
-  --org "${SENTRY_ORG}" --project "${SENTRY_API_PROJECT}" --project "${SENTRY_WORKER_PROJECT}" \
-  --auto --ignore-missing
+pnpm exec sentry release create "${release_target}" \
+  --project "${SENTRY_API_PROJECT}" --project "${SENTRY_WORKER_PROJECT}"
+pnpm exec sentry release set-commits "${release_target}" --auto
 
 # Only the public browser DSN belongs in the image, never server DSNs or auth tokens.
 if [ -n "${SENTRY_BROWSER_DSN:-}" ]; then
@@ -73,8 +76,5 @@ fi
   --ha=false
 
 # Do not finalize or record a deployment if Fly failed.
-pnpm exec sentry-cli releases finalize "${SENTRY_RELEASE}" \
-  --org "${SENTRY_ORG}" --project "${SENTRY_API_PROJECT}" --project "${SENTRY_WORKER_PROJECT}"
-pnpm exec sentry-cli releases deploys "${SENTRY_RELEASE}" new \
-  --org "${SENTRY_ORG}" --project "${SENTRY_API_PROJECT}" --project "${SENTRY_WORKER_PROJECT}" \
-  --env "${SENTRY_ENVIRONMENT}" --name "${SENTRY_DEPLOY_NAME}"
+pnpm exec sentry release finalize "${release_target}"
+pnpm exec sentry release deploy "${release_target}" "${SENTRY_ENVIRONMENT}" "${SENTRY_DEPLOY_NAME}"

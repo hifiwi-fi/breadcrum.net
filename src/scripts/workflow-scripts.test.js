@@ -228,7 +228,7 @@ async function mockDeployment (t, exitCode, geoipExitCode = 0) {
   const log = join(dir, 'commands.log')
   await stub(bin, 'git', 'printf "test-sha\\n"')
   await stub(bin, 'node', 'printf "node %s\\n" "$*" >> "$TRACE_FILE"\nexit "$GEOIP_EXIT"')
-  await stub(bin, 'pnpm', 'printf "pnpm %s\\n" "$*" >> "$TRACE_FILE"')
+  await stub(bin, 'pnpm', 'test "$SENTRY_FORCE_ENV_TOKEN" = 1 || exit 2\nprintf "pnpm %s\\n" "$*" >> "$TRACE_FILE"')
   await stub(bin, 'flyctl', 'printf "flyctl %s\\n" "$*" >> "$TRACE_FILE"\nexit "$FLY_EXIT"')
   // No inherited PATH, credentials, or real CLI can reach an external service.
   const result = runScript('deploy-with-sentry.sh', dir, {
@@ -236,6 +236,7 @@ async function mockDeployment (t, exitCode, geoipExitCode = 0) {
     TRACE_FILE: log,
     FLY_EXIT: String(exitCode),
     GEOIP_EXIT: String(geoipExitCode),
+    SENTRY_AUTH_TOKEN: 'fake-token',
     SENTRY_RELEASE: 'test-release',
     SENTRY_DEPLOY_NAME: 'test-deploy',
     SENTRY_BROWSER_DSN: 'https://public@example.invalid/1',
@@ -254,30 +255,30 @@ async function mockDeployment (t, exitCode, geoipExitCode = 0) {
   assert.match(deploys[0] ?? '', /--ha=false(?:\s|$)/)
   assert.match(deploys[0] ?? '', /--build-arg SENTRY_BROWSER_DSN=https:\/\/public@example.invalid\/1/)
   assert.doesNotMatch(deploys[0] ?? '', /SENTRY_API_DSN|SENTRY_WORKER_DSN|api-only|worker-only/)
-  const releases = commands.filter(line => line.includes('sentry-cli releases '))
-  for (const release of releases) {
-    assert.match(release, /--project breadcrum --project bc-worker/)
-  }
-  return commands
+  const flyIndex = commands.indexOf(deploys[0] ?? '')
+  assert.equal(commands[0], 'pnpm exec sentry auth status')
+  assert.deepEqual(commands.slice(2, flyIndex), [
+    'pnpm exec sentry release create breadcrum/test-release --project breadcrum --project bc-worker',
+    'pnpm exec sentry release set-commits breadcrum/test-release --auto',
+  ])
+  return commands.slice(flyIndex + 1)
 }
 
 test('deploy helper associates both projects and records success after one deployment', async t => {
   const commands = await mockDeployment(t, 0)
-  assert.match(commands[commands.length - 1] ?? '', /releases deploys test-release new/)
-  assert.match(commands[commands.length - 2] ?? '', /releases finalize test-release/)
+  assert.deepEqual(commands, [
+    'pnpm exec sentry release finalize breadcrum/test-release',
+    'pnpm exec sentry release deploy breadcrum/test-release production test-deploy',
+  ])
 })
 
 test('deploy helper does not finalize a failed deployment', async t => {
   const commands = await mockDeployment(t, 1)
-  assert.equal(commands.some(line => line.includes('releases finalize ')), false)
-  assert.equal(commands.some(line => line.includes('releases deploys ')), false)
-  assert.match(commands[commands.length - 1] ?? '', /^flyctl deploy /)
+  assert.deepEqual(commands, [])
 })
 
 test('deploy helper continues with existing GeoIP data if the refresh fails', async t => {
-  const commands = await mockDeployment(t, 0, 1)
-  assert.ok(commands.some(line => line === 'node src/scripts/api/update-geoip-db.js'))
-  assert.ok(commands.some(line => line.startsWith('flyctl deploy ')))
+  await mockDeployment(t, 0, 1)
 })
 
 test('deploy entrypoint loads .env for the shell helper', async t => {
@@ -308,5 +309,5 @@ test('deploy entrypoint loads .env for the shell helper', async t => {
   const deploy = commands.find(line => line.startsWith('flyctl deploy ')) ?? ''
   assert.match(deploy, /--build-arg SENTRY_RELEASE=env-release/)
   assert.ok(deploy.includes('--build-arg SENTRY_BROWSER_DSN=https://public@example.invalid/1'))
-  assert.ok(commands.some(line => line.startsWith('pnpm exec sentry-cli releases deploys env-release new')))
+  assert.ok(commands.includes('pnpm exec sentry release deploy breadcrum/env-release production env-deploy'))
 })

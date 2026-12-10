@@ -232,9 +232,6 @@ importers:
       '@playwright/test':
         specifier: ^1.65.1
         version: 1.65.1
-      '@sentry/cli':
-        specifier: ^4.7.0
-        version: 4.7.0
       '@types/common-tags':
         specifier: ^1.8.4
         version: 1.8.4
@@ -307,6 +304,9 @@ importers:
       releasearoni:
         specifier: ^0.2.0
         version: 0.2.0
+      sentry:
+        specifier: ^4.7.0
+        version: 4.7.0
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -1426,11 +1426,6 @@ packages:
   '@sentry/cli-sqlite-wasm@0.8.59':
     resolution: {integrity: sha512-HIRpw5de8VcIpySK4nhkYCQgyGG6uT4LFaSLjExffzNS9Zpm8HJMQj7wzrgku6Y4J2fWFxGJeEE1TmLWpxWXiw==}
     engines: {node: <22.15}
-
-  '@sentry/cli@4.7.0':
-    resolution: {integrity: sha512-Y0FoIppmpYWlAyfLUKZnirigTpY20JggH+7VujLFUg04NO2XCiERN8Gs6iI6XIzWToPAmiNXbP8mSg9znE4ZvQ==}
-    engines: {node: '>=20.0'}
-    hasBin: true
 
   '@sentry/conventions@0.30.0':
     resolution: {integrity: sha512-WTumd5A2iFmHTRubi6mc6gLHU8LswPQqoNaZu6T1cxiTUmy3WdEw0i8FAnVbcgxTlsumX5oh63/b4B9lY5wAPQ==}
@@ -3616,6 +3611,11 @@ packages:
     engines: {node: '>=20.0'}
     hasBin: true
 
+  sentry@4.7.0:
+    resolution: {integrity: sha512-SrC6H1DDyoFL/Bq5FQv0Bp0eC+pzuFybVeY0T3rsGwekexhZalFrmZDB/Jmig+B2kuvP+trV5zB18/WG4HD78w==}
+    engines: {node: '>=20.0'}
+    hasBin: true
+
   serialize-error@13.1.0:
     resolution: {integrity: sha512-FT1EL2Pz7lAWA48I6Qb1qHEvGT9ZGz2pb1sYZ9Dhu2t+RmHN6O12WMu7HzFcqFRQaUWEl3Q+++EYBTrZpCoykQ==}
     engines: {node: '>=20'}
@@ -5111,10 +5111,6 @@ snapshots:
     dependencies:
       node-sqlite3-wasm: 0.8.59
     optional: true
-
-  '@sentry/cli@4.7.0':
-    optionalDependencies:
-      '@sentry/cli-sqlite-wasm': 0.8.59
 
   '@sentry/conventions@0.30.0': {}
 
@@ -7387,6 +7383,10 @@ snapshots:
       structured-source: 4.0.0
 
   sentry@0.45.0: {}
+
+  sentry@4.7.0:
+    optionalDependencies:
+      '@sentry/cli-sqlite-wasm': 0.8.59
 
   serialize-error@13.1.0:
     dependencies:
