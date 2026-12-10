@@ -24,10 +24,13 @@ jobs:
         with:
           run_install: false
 
+      - name: Read Node version from Dockerfile
+        id: docker-node
+        run: bash .github/scripts/docker-node-version.sh >> "$GITHUB_OUTPUT"
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version-file: package.json
+          node-version: ${{ steps.docker-node.outputs.version }}
           cache: "pnpm"
 
       - name: Make script executable
