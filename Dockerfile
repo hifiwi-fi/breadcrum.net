@@ -1,6 +1,6 @@
 # syntax = docker/dockerfile:1
 
-FROM node:26.15.0-alpine3.24 AS base
+FROM node:26.15.0-alpine3.25 AS base
 
 LABEL maintainer="HifiWifi LLC"
 LABEL fly_launch_runtime="Fastify"
