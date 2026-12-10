@@ -7,6 +7,8 @@ verifyDepsBeforeRun: error
 minimumReleaseAgeExclude:
   - undici
   - mine.css
+  - '@domstack/static@12.6.1'
+  - '@domstack/sync@0.2.0'
 
 packageExtensions:
   htm:

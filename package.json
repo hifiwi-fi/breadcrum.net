@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "@breadcrum/bookmarklet": "1.0.13",
-    "@domstack/static": "12.4.0",
+    "@domstack/static": "12.6.1",
     "@fastify/type-provider-json-schema-to-ts": "^5.0.1",
     "@playwright/test": "^1.65.1",
     "@types/common-tags": "^1.8.4",
