@@ -6,6 +6,7 @@ import { createResolveArchiveQ } from '#resources/archives/resolve-archive-queue
 import { createResolveBookmarkQ } from '#resources/bookmarks/resolve-bookmark-queue.js'
 import { createCleanupAuthTokensQ } from '#resources/auth-tokens/cleanup-auth-tokens-queue.js'
 import { createCleanupStaleResolutionsQ } from '#resources/stale-resolutions/cleanup-stale-resolutions-queue.js'
+import { createCleanupSyncStateQ } from '#resources/sync/cleanup-sync-state-queue.js'
 import { startPGBoss } from '#resources/pgboss/start-pgboss.js'
 import { defaultBossOptions, defaultJobExpireInSeconds } from '#resources/pgboss/default-job-options.js'
 import { createProcessorTracker, createQueueLifecycle } from '#resources/pgboss/queue-lifecycle.js'
@@ -38,6 +39,7 @@ async function queuePlugin (fastify, opts) {
     resolveBookmarkQ: await createResolveBookmarkQ({ boss }),
     cleanupAuthTokensQ: await createCleanupAuthTokensQ({ boss }),
     cleanupStaleResolutionsQ: await createCleanupStaleResolutionsQ({ boss }),
+    cleanupSyncStateQ: await createCleanupSyncStateQ({ boss }),
   }
   await Promise.all(Object.values(queues).map(queue =>
     boss.updateQueue(queue.name, { expireInSeconds: defaultJobExpireInSeconds })
