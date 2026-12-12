@@ -12,7 +12,7 @@ import * as Sentry from '@sentry/node'
 import { resolveEpisodeQName } from '#resources/episodes/resolve-episode-queue.js'
 import { resolveArchiveQName } from '#resources/archives/resolve-archive-queue.js'
 import { resolveBookmarkQName } from '#resources/bookmarks/resolve-bookmark-queue.js'
-import { importBookmarksQName, importBookmarksFailedQName } from '#resources/bookmarks/import/import-bookmarks-queue.js'
+import { importBookmarksQName, importBookmarksFailedQName, reconcileBookmarkImportsQName } from '#resources/bookmarks/import/import-bookmarks-queue.js'
 import { cleanupAuthTokensQName } from '#resources/auth-tokens/cleanup-auth-tokens-queue.js'
 import { cleanupStaleResolutionsQName } from '#resources/stale-resolutions/cleanup-stale-resolutions-queue.js'
 import { getSentryUserFromPgBossJobData } from '#plugins/shared/sentry-user-context.js'
@@ -20,7 +20,7 @@ import { getSentryUserFromPgBossJobData } from '#plugins/shared/sentry-user-cont
 import { makeEpisodePgBossP } from '#workers/episodes/index.js'
 import { makeArchivePgBossP } from '#workers/archives/index.js'
 import { makeBookmarkPgBossP } from '#workers/bookmarks/index.js'
-import { makeImportBookmarksP, makeFailedImportBookmarksP } from '#workers/bookmarks/import-bookmarks.js'
+import { makeImportBookmarksP, makeFailedImportBookmarksP, makeReconcileBookmarkImportsP } from '#workers/bookmarks/import-bookmarks.js'
 import { makeAuthTokenCleanupP } from '#workers/auth-tokens/index.js'
 import { makeStaleResolutionCleanupP } from '#workers/stale-resolutions/index.js'
 
@@ -77,6 +77,10 @@ export default fp(async function workerPlugin (fastify) {
     workers[importBookmarksFailedQName] = []
     workers[importBookmarksFailedQName].push(await boss.work(importBookmarksFailedQName,
       track(maybeWrapWorker(importBookmarksFailedQName, makeFailedImportBookmarksP({ fastify })))))
+
+    await boss.schedule(reconcileBookmarkImportsQName, '*/5 * * * *', undefined, { tz: 'UTC' })
+    workers[reconcileBookmarkImportsQName] = [await boss.work(reconcileBookmarkImportsQName,
+      track(maybeWrapWorker(reconcileBookmarkImportsQName, makeReconcileBookmarkImportsP({ fastify }))))]
 
     workers[cleanupAuthTokensQName] = []
     workers[cleanupStaleResolutionsQName] = []

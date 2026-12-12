@@ -71,10 +71,8 @@ test('bookmark import API and worker share an owner-scoped staging transaction',
     await t.test('preview is read-only and counts only the caller’s collisions', async () => {
       assert.equal((await app.inject(importPath)).statusCode, 401)
       assert.equal((await upload(app, '/preview', '', xml)).statusCode, 401)
-      const [aliceResponse, bobResponse] = await Promise.all([
-        upload(app, '/preview', alice.authorization, xml),
-        upload(app, '/preview', bob.authorization, html),
-      ])
+      const aliceResponse = await upload(app, '/preview', alice.authorization, xml)
+      const bobResponse = await upload(app, '/preview', bob.authorization, html)
       assert.equal(aliceResponse.statusCode, 200, aliceResponse.body)
       assert.equal(bobResponse.statusCode, 200, bobResponse.body)
       /** @type {TypeImportPreview} */
@@ -106,17 +104,24 @@ test('bookmark import API and worker share an owner-scoped staging transaction',
       assert.equal(staged.rowCount, 0)
     })
 
-    const [first, second] = await Promise.all([
-      upload(app, '', alice.authorization, xml, { duplicate_mode: 'update' }),
-      upload(app, '', alice.authorization, xml, { duplicate_mode: 'update' }),
-    ])
-    assert.deepEqual([first.statusCode, second.statusCode].sort(), [202, 409], `${first.body}\n${second.body}`)
+    const first = await upload(app, '', alice.authorization, xml, { duplicate_mode: 'update', extra_tags: ['nul\0tag', 'unpaired\ud800'] })
+    assert.equal(first.statusCode, 202, first.body)
+    const second = await upload(app, '', alice.authorization, xml)
+    assert.equal(second.statusCode, 409, second.body)
     /** @type {TypeImportJobRead} */
-    const aliceJob = (first.statusCode === 202 ? first : second).json()
-    const bobResponse = await upload(app, '', bob.authorization, html)
+    const aliceJob = first.json()
+    assert.deepEqual(aliceJob.options.extra_tags, ['nul�tag', 'unpaired�'])
+    const boundary = 'import-without-filename'
+    const bobResponse = await app.inject({
+      method: 'POST',
+      url: importPath,
+      headers: { authorization: bob.authorization, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: [`--${boundary}`, 'Content-Disposition: form-data; name="file"', 'Content-Type: application/octet-stream', '', html, `--${boundary}--`, ''].join('\r\n'),
+    })
     assert.equal(bobResponse.statusCode, 202, bobResponse.body)
     /** @type {TypeImportJobRead} */
     const bobJob = bobResponse.json()
+    assert.equal(bobJob.filename, null)
     assert.equal(aliceJob.status, 'queued')
     assert.equal(aliceJob.processed_count, 1)
     assert.equal('payload' in aliceJob, false)

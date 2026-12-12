@@ -16,16 +16,24 @@ import { useLSP } from './useLSP.js'
  * @property {TypeBookmarkReadClient[] | null} bookmarks
  * @property {Date | null} before
  * @property {Date | null} after
- * @property {string | null} beforeId
- * @property {string | null} afterId
+ * @property {string | null} beforeCursor
+ * @property {string | null} afterCursor
  * @property {boolean} top
  */
+
+export const bookmarkPaginationKeys = ['before', 'after', 'before_cursor', 'after_cursor']
+
+/** @param {URLSearchParams} params */
+export function clearBookmarkPagination (params) {
+  for (const key of bookmarkPaginationKeys) params.delete(key)
+  return params
+}
 
 export function useBookmarks () {
   const { user } = useUser({ required: false })
   const state = useLSP()
   const { searchParamsAll } = useSearchParamsAll()
-  const { setParams } = useSearchParams(['before', 'after', 'before_id', 'after_id'])
+  const { setParams } = useSearchParams(bookmarkPaginationKeys)
 
   const queryString = useMemo(() => (searchParamsAll ? searchParamsAll.toString() : ''), [searchParamsAll])
   const queryKey = useMemo(() => ([
@@ -76,8 +84,8 @@ export function useBookmarks () {
           bookmarks: body?.data ?? null,
           before: body?.pagination?.before ? new Date(body?.pagination?.before) : null,
           after: body?.pagination?.after ? new Date(body?.pagination?.after) : null,
-          beforeId: body?.pagination?.before_id ?? null,
-          afterId: body?.pagination?.after_id ?? null,
+          beforeCursor: body?.pagination?.before_cursor ?? null,
+          afterCursor: body?.pagination?.after_cursor ?? null,
           top,
         }
       }
@@ -90,10 +98,10 @@ export function useBookmarks () {
 
   // Keep an anchored reverse page when it has results: after a date jump it
   // may be shorter than a fresh first page, which would repeat older rows.
-  const anchoredAfter = searchParamsAll?.has('after_id')
+  const anchoredAfter = searchParamsAll?.has('after_cursor')
   useEffect(() => {
     if (!isPlaceholderData && data?.top && !(anchoredAfter && data.bookmarks?.length)) {
-      setParams({ before: null, after: null, before_id: null, after_id: null })
+      setParams(Object.fromEntries(bookmarkPaginationKeys.map(key => [key, null])))
     }
   }, [anchoredAfter, data, isPlaceholderData, setParams])
 
@@ -107,25 +115,17 @@ export function useBookmarks () {
   const bookmarksError = error || null
   const bookmarksLoading = isPending
 
-  let beforeParams
-  if (before) {
-    beforeParams = new URLSearchParams(searchParamsAll ?? '')
-    beforeParams.set('before', String(before.valueOf()))
-    beforeParams.delete('before_id')
-    beforeParams.delete('after')
-    beforeParams.delete('after_id')
-    if (data?.beforeId) beforeParams.set('before_id', data.beforeId)
+  /** @param {'before' | 'after'} direction @param {Date | null} date @param {string | null | undefined} cursor */
+  function pageParams (direction, date, cursor) {
+    if (!cursor && !date) return undefined
+    const params = clearBookmarkPagination(new URLSearchParams(searchParamsAll ?? ''))
+    if (cursor) params.set(`${direction}_cursor`, cursor)
+    else if (date) params.set(direction, String(date.valueOf()))
+    return params
   }
 
-  let afterParams
-  if (after) {
-    afterParams = new URLSearchParams(searchParamsAll ?? '')
-    afterParams.set('after', String(after.valueOf()))
-    afterParams.delete('after_id')
-    afterParams.delete('before')
-    afterParams.delete('before_id')
-    if (data?.afterId) afterParams.set('after_id', data.afterId)
-  }
+  const beforeParams = pageParams('before', before, data?.beforeCursor)
+  const afterParams = pageParams('after', after, data?.afterCursor)
 
   return {
     bookmarksLoading,

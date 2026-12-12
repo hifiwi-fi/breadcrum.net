@@ -2,7 +2,7 @@ import SQL from '@nearform/sql'
 import { DatabaseError } from 'pg'
 import { BookmarkImportInputError, MAX_IMPORT_BYTES } from '#resources/bookmarks/import/import-limits.js'
 import { cleanImportText } from '#resources/bookmarks/import/normalize-import-bookmarks.js'
-import { parseBookmarkImport } from '#resources/bookmarks/import/parse-bookmark-import.js'
+import { BookmarkImportOverloadError, parseBookmarkImportOffThread } from '#resources/bookmarks/import/parse-bookmark-import-off-thread.js'
 
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
@@ -64,6 +64,10 @@ export default async function bookmarkImportRoutes (fastify) {
     schema: { tags: ['bookmarks'], consumes: ['multipart/form-data'], response: { 202: jobSchema } },
   }, async (request, reply) => {
     const userId = request.user.id
+    const active = await fastify.pg.query(SQL`
+      select 1 from bookmark_imports where owner_id = ${userId} and status in ('queued', 'processing')
+    `)
+    if (active.rowCount) return reply.conflict('You already have an active bookmark import.')
     const { filename, options, parsed } = await readUpload(fastify, request)
     try {
       const job = await fastify.pg.transact(async client => {
@@ -137,7 +141,7 @@ async function readUpload (fastify, request) {
       bytes = await part.toBuffer()
       if (bytes.length > MAX_IMPORT_BYTES) throw fastify.httpErrors.payloadTooLarge('Bookmark import files are limited to 15 MiB.')
       if (part.fieldname !== 'file') throw fastify.httpErrors.badRequest('Expected a bookmark upload in the file field.')
-      filename = cleanImportText(part.filename.slice(0, 255)) || null
+      filename = part.filename ? cleanImportText(part.filename.slice(0, 255)) : null
     } else {
       if (part.fieldname !== 'options' || part.fieldnameTruncated || part.valueTruncated || typeof part.value !== 'string') {
         throw fastify.httpErrors.badRequest('Invalid bookmark import options field.')
@@ -153,19 +157,15 @@ async function readUpload (fastify, request) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw fastify.httpErrors.badRequest('Bookmark import options must be a JSON object.')
   }
-  /** @type {TypeImportOptions} */
   const settings = /** @type {TypeImportOptions} */ (options)
-  let text
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    throw fastify.httpErrors.badRequest('Bookmark export files must be UTF-8.')
-  }
-  try {
-    const parsed = await parseBookmarkImport(text, settings)
+    const parsed = await parseBookmarkImportOffThread(bytes, settings)
+    // The parser has validated the options. Store the same clean tag text used during normalization.
+    if (settings.extra_tags) settings.extra_tags = settings.extra_tags.map(cleanImportText)
     return { filename, options: settings, parsed }
   } catch (err) {
     if (err instanceof BookmarkImportInputError) throw fastify.httpErrors.badRequest(err.message)
+    if (err instanceof BookmarkImportOverloadError) throw fastify.httpErrors.serviceUnavailable(err.message)
     throw err
   }
 }

@@ -2,6 +2,7 @@ import SQL from '@nearform/sql'
 import { createBookmark } from '#routes/api/bookmarks/put-bookmark-query.js'
 import { putTagsQuery } from '#resources/tags/put-tags-query.js'
 import { MAX_IMPORT_ERRORS } from '#resources/bookmarks/import/import-limits.js'
+import { importBookmarksQName, importBookmarksFailedQName } from '#resources/bookmarks/import/import-bookmarks-queue.js'
 
 /**
  * @import { FastifyInstance } from 'fastify'
@@ -56,18 +57,68 @@ export function makeFailedImportBookmarksP ({ fastify }) {
       signal.throwIfAborted()
       const failed = await fastify.pg.query(SQL`
         update bookmark_imports
-        set status = 'failed', completed_at = now(), payload = null,
-            errors = case when jsonb_array_length(errors) < ${MAX_IMPORT_ERRORS}
-              then errors || jsonb_build_array(jsonb_build_object(
-                'index', coalesce((payload -> (processed_count - total_count + jsonb_array_length(payload)) ->> 'index')::integer, 0),
-                'href', null,
-                'reason', 'Bookmark import could not finish after retrying'
-              )) else errors end
+        ${failImportSet('Bookmark import could not finish after retrying')}
         where id = ${importId} and owner_id = ${userId} and status in ('queued', 'processing')
       `)
       if (failed.rowCount) {
         fastify.otel.bookmarkImportFailedCounter.add(1)
         fastify.log.warn({ importId, parentRequestId }, 'Bookmark import exhausted its attempts')
+      }
+    }
+  }
+}
+
+/** @param {string} reason */
+function failImportSet (reason) {
+  return SQL`
+    set status = 'failed', completed_at = now(), payload = null,
+        errors = case when jsonb_array_length(errors) < ${MAX_IMPORT_ERRORS}
+          then errors || jsonb_build_array(jsonb_build_object(
+            'index', coalesce((payload -> (processed_count - total_count + jsonb_array_length(payload)) ->> 'index')::integer, 0),
+            'href', null,
+            'reason', ${reason}::text
+          )) else errors end
+  `
+}
+
+/** @param {{ fastify: FastifyInstance }} params @returns {WorkHandler<Record<string, never>, void>} */
+export function makeReconcileBookmarkImportsP ({ fastify }) {
+  return async function reconcileBookmarkImportsP (jobs) {
+    for (const { signal } of jobs) {
+      const batchSize = 100
+      while (true) {
+        signal.throwIfAborted()
+        // Read both queues in one snapshot: pg-boss moves failures to the dead-letter
+        // queue atomically. Match payloads to also cover old jobs and dead-letter copies.
+        // Allow an attempt's worth of time after the last progress update, and skip
+        // staging rows locked by workers or another reconciler.
+        const { rowCount } = await fastify.pg.query(SQL`
+          with orphaned as (
+            select i.id, i.owner_id
+            from bookmark_imports i
+            where i.status in ('queued', 'processing')
+              and i.updated_at < now() - interval '15 minutes'
+              and not exists (
+                select 1 from pgboss_v11.job j
+                where j.name in (${importBookmarksQName}, ${importBookmarksFailedQName})
+                  and j.state in ('created', 'retry', 'active')
+                  and j.data ->> 'importId' = i.id::text
+                  and j.data ->> 'userId' = i.owner_id::text
+              )
+            order by i.updated_at, i.id
+            fetch first ${batchSize} rows only
+            for update of i skip locked
+          )
+          update bookmark_imports i
+          ${failImportSet('Bookmark import could not finish because its queue job is no longer available')}
+          from orphaned
+          where i.id = orphaned.id and i.owner_id = orphaned.owner_id
+        `)
+        if (rowCount) {
+          fastify.otel.bookmarkImportFailedCounter.add(rowCount)
+          fastify.log.warn({ count: rowCount }, 'Reconciled stranded bookmark imports')
+        }
+        if (rowCount !== batchSize) break
       }
     }
   }
@@ -113,12 +164,13 @@ async function processChunk ({ fastify, pg, importId, userId, signal }) {
 
   for (const { index, bookmark } of items) {
     signal.throwIfAborted()
-    const bookmarkId = existingIds.get(bookmark.url)
+    let bookmarkId = existingIds.get(bookmark.url)
     if (bookmarkId && mode === 'skip') {
       skipped++
       continue
     }
 
+    const exists = bookmarkId !== undefined
     await pg.query('savepoint import_bookmark')
     try {
       if (bookmarkId) {
@@ -126,14 +178,14 @@ async function processChunk ({ fastify, pg, importId, userId, signal }) {
           await pg.query(SQL`
             update bookmarks
             set title = ${bookmark.title ?? bookmark.url}, note = ${bookmark.note},
-                toread = ${bookmark.toread}, starred = ${bookmark.starred}, sensitive = ${bookmark.sensitive},
+                toread = ${bookmark.toread},
+                sensitive = sensitive or ${Boolean(chunk.options.private_as_sensitive && bookmark.sensitive)},
                 original_url = coalesce(${bookmark.original_url}, original_url)
             where id = ${bookmarkId} and owner_id = ${userId}
           `)
         }
-        await putTagsQuery({ fastify, pg, userId, bookmarkId, tags: bookmark.tags })
       } else {
-        await createBookmark({
+        const createdBookmark = await createBookmark({
           fastify,
           pg,
           userId,
@@ -145,11 +197,12 @@ async function processChunk ({ fastify, pg, importId, userId, signal }) {
           starred: bookmark.starred,
           sensitive: bookmark.sensitive,
           createdAt: bookmark.created_at ? new Date(bookmark.created_at) : undefined,
-          tags: bookmark.tags,
           meta: false,
         })
+        bookmarkId = createdBookmark.id
       }
-      if (bookmarkId) updated++
+      await putTagsQuery({ fastify, pg, userId, bookmarkId, tags: bookmark.tags, preserveExistingCasing: true })
+      if (exists) updated++
       else created++
     } catch (err) {
       const code = databaseErrorCode(err)

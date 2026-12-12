@@ -121,6 +121,19 @@ test('HTML parsing leaves active content inert and does not resolve relative lin
   assert.deepEqual(result.items.map(({ bookmark }) => [bookmark.title, bookmark.note]), [['Kept', 'A note']])
 })
 
+test('ignores declaration text in XML comments but rejects a real declaration after them', async () => {
+  const comment = '<!-- Documentation mentions <!DOCTYPE posts> and <!ENTITY example "text">. -->'
+  const result = await parseBookmarkImport(`${comment}<posts>${comment}<post href="https://example.com/" description="Bread &amp; butter"/></posts>`)
+  assert.equal(result.items[0]?.bookmark.title, 'Bread & butter')
+
+  // A comment opener in a processing instruction must not hide the DTD that follows it.
+  const dtd = '<!DOCTYPE posts [<!ENTITY example "expanded">]>'
+  await assert.rejects(parseBookmarkImport(`<?xml version="1.0"?>${comment}<?note <!--?>${dtd}<posts>${comment}<post href="https://example.com/" description="&example;"/></posts>`), {
+    name: 'BookmarkImportInputError',
+    message: 'DTD and entity declarations are not allowed in bookmark XML.',
+  })
+})
+
 test('rejects invalid containers and DTDs with fixed messages', async () => {
   await assert.rejects(parseBookmarkImport('["private input",'), { name: 'BookmarkImportInputError', message: 'Invalid Pinboard JSON export.' })
   await assert.rejects(parseBookmarkImport('{}', { format: 'pinboard-json' }), { name: 'BookmarkImportInputError', message: 'Expected a Pinboard JSON bookmark array.' })

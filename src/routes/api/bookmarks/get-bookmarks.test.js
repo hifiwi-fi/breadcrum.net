@@ -8,7 +8,7 @@ import { integrationFixture } from '#test/integration-fixture.js'
  * @import { QueryResult } from 'pg'
  * @import { TypeBookmarkReadClient } from './schemas/schema-bookmark-read.js'
  * @typedef {{ data: TypeBookmarkReadClient[], pagination: {
- *   before: string | null, after: string | null, before_id: string | null, after_id: string | null,
+ *   before: string | null, after: string | null, before_cursor: string | null, after_cursor: string | null,
  *   top: boolean, bottom: boolean
  * } }} BookmarkPage
  */
@@ -43,10 +43,15 @@ test('bookmark pagination preserves ties and exact timestamps in both directions
 
     const ownerId = await createUser('pagination-owner')
     const otherId = await createUser('pagination-other')
-    /** @type {QueryResult<{jti: string}>} */
-    const { rows: [token] } = await app.pg.query("insert into auth_tokens (owner_id, source) values ($1, 'api') returning jti", [ownerId])
-    assert.ok(token)
-    const authorization = `Bearer ${app.jwt.sign({ id: ownerId, username: 'pagination-owner', jti: token.jti })}`
+    /** @param {string} id @param {string} username */
+    async function authorize (id, username) {
+      /** @type {QueryResult<{jti: string}>} */
+      const { rows: [token] } = await app.pg.query("insert into auth_tokens (owner_id, source) values ($1, 'api') returning jti", [id])
+      assert.ok(token)
+      return `Bearer ${app.jwt.sign({ id, username, jti: token.jti })}`
+    }
+    const authorization = await authorize(ownerId, 'pagination-owner')
+    const otherAuthorization = await authorize(otherId, 'pagination-other')
     const tied = '2020-05-06T07:08:09.123456Z'
     const seed = /** @type {const} */ ([
       ['newest', 'A', '2020-05-06T07:08:09.123999Z'],
@@ -69,16 +74,17 @@ test('bookmark pagination preserves ties and exact timestamps in both directions
       return row.id
     }
 
+    /** @type {string[]} */
     const ids = []
     for (const [slug, title, timestamp] of seed.toReversed()) {
       ids.unshift(await insertBookmark(ownerId, slug, title, timestamp))
     }
-    const foreignId = await insertBookmark(otherId, 'foreign', 'Z', '2020-05-06T07:08:09.120000Z')
+    await insertBookmark(otherId, 'foreign', 'Z', tied)
 
-    /** @param {Record<string, string>} params */
-    function requestPage (params = {}) {
+    /** @param {Record<string, string>} params @param {string} auth */
+    function requestPage (params = {}, auth = authorization) {
       const query = new URLSearchParams({ per_page: '2', ...params })
-      return app.inject({ url: `/api/bookmarks?${query}`, headers: { authorization } })
+      return app.inject({ url: `/api/bookmarks?${query}`, headers: { authorization: auth } })
     }
 
     /** @param {Record<string, string>} [params] @returns {Promise<BookmarkPage>} */
@@ -93,17 +99,16 @@ test('bookmark pagination preserves ties and exact timestamps in both directions
 
     /** @param {BookmarkPage} page @param {'before' | 'after'} direction */
     function cursorParams ({ pagination }, direction) {
-      const date = pagination[direction]
-      const id = pagination[`${direction}_id`]
-      assert.ok(date)
-      assert.ok(id)
-      return { [direction]: date, [`${direction}_id`]: id }
+      const cursor = pagination[`${direction}_cursor`]
+      assert.ok(cursor)
+      return { [`${direction}_cursor`]: cursor }
     }
 
     const first = await getPage()
     assert.deepEqual(pageIds(first), ids.slice(0, 2))
     assert.equal(first.pagination.top, true)
-    assert.equal(first.pagination.after_id, null)
+    assert.equal(first.pagination.after_cursor, null)
+    assert.ok(first.data.every(row => !Object.hasOwn(row, 'cursor_created_at')))
     const second = await getPage(cursorParams(first, 'before'))
     assert.deepEqual(pageIds(second), ids.slice(2, 4))
     const third = await getPage(cursorParams(second, 'before'))
@@ -113,7 +118,7 @@ test('bookmark pagination preserves ties and exact timestamps in both directions
     const fifth = await getPage(cursorParams(fourth, 'before'))
     assert.deepEqual(pageIds(fifth), ids.slice(8))
     assert.equal(fifth.pagination.bottom, true)
-    assert.equal(fifth.pagination.before_id, null)
+    assert.equal(fifth.pagination.before_cursor, null)
 
     const backToFourth = await getPage(cursorParams(fifth, 'after'))
     assert.deepEqual(pageIds(backToFourth), pageIds(fourth))
@@ -132,21 +137,43 @@ test('bookmark pagination preserves ties and exact timestamps in both directions
     assert.equal(partialTop.pagination.top, true)
     assert.deepEqual(pageIds(await getPage(cursorParams(partialTop, 'before'))), pageIds(dateJump))
 
-    const { before, before_id: beforeId } = first.pagination
-    assert.ok(before)
-    assert.ok(beforeId)
+    const { before, before_cursor: beforeCursor } = first.pagination
     assert.equal(before, '2020-05-06T07:08:09.123Z')
     assert.equal(second.pagination.after, '2020-05-06T07:08:09.124Z')
-    const legacy = await getPage({ before })
-    assert.deepEqual(pageIds(legacy), ids.slice(-1))
+    assert.deepEqual(pageIds(await getPage({ before })), ids.slice(-1), 'legacy before is exclusive')
     assert.deepEqual(pageIds(await getPage({ after: tied })), ids.slice(5, 7), 'legacy after is inclusive')
-    assert.deepEqual(await getPage({ before, before_id: foreignId }), legacy, 'another owner’s ID behaves like a missing cursor')
-    await app.pg.query('delete from bookmarks where owner_id = $1 and id = $2', [ownerId, beforeId])
-    assert.deepEqual(await getPage({ before, before_id: beforeId }), legacy, 'a deleted cursor falls back to the date')
 
-    assert.equal((await requestPage({ before_id: beforeId })).statusCode, 400)
-    assert.equal((await requestPage({ before, before_id: 'not-a-uuid' })).statusCode, 400)
-    assert.equal((await requestPage({ before, before_id: beforeId, after: tied })).statusCode, 400)
+    await t.test('rejects invalid, tampered and cross-owner cursors', async () => {
+      assert.ok(beforeCursor)
+      const tampered = (beforeCursor[0] === 'A' ? 'B' : 'A') + beforeCursor.slice(1)
+      for (const params of [
+        { before_cursor: 'invalid!' },
+        { before_cursor: 'a'.repeat(8193) },
+        { before_cursor: tampered },
+        { after_cursor: beforeCursor },
+        { before_cursor: beforeCursor, after: tied },
+        { before_cursor: beforeCursor, url: 'https://example.invalid/' },
+      ]) {
+        assert.equal((await requestPage(params)).statusCode, 400)
+      }
+      const foreign = await requestPage({ before_cursor: beforeCursor }, otherAuthorization)
+      assert.equal(foreign.statusCode, 400)
+      assert.equal(foreign.json().message, 'Invalid bookmark cursor')
+    })
+
+    await t.test('replays the issued boundary after a title or URL edit or deletion', async () => {
+      const updateUrl = 'update bookmarks set url = $1 where owner_id = $2 and id = $3'
+      const reverseCursor = cursorParams(second, 'after')
+      await app.pg.query(updateUrl, ['https://example.invalid/untitled-zz', ownerId, ids[2]])
+      assert.deepEqual(pageIds(await getPage(reverseCursor)), pageIds(first), 'reverse cursor keeps the old URL boundary')
+      await app.pg.query(updateUrl, ['https://example.invalid/untitled-a', ownerId, ids[2]])
+
+      const forwardCursor = cursorParams(first, 'before')
+      await app.pg.query('update bookmarks set title = $1 where owner_id = $2 and id = $3', ['ZZ', ownerId, ids[1]])
+      assert.deepEqual(pageIds(await getPage(forwardCursor)), pageIds(second), 'forward cursor keeps the old title and excludes the moved anchor')
+      await app.pg.query('delete from bookmarks where owner_id = $1 and id = $2', [ownerId, ids[1]])
+      assert.deepEqual(pageIds(await getPage(forwardCursor)), pageIds(second), 'a deleted anchor keeps the exact boundary')
+    })
   } finally {
     await app.close()
   }
