@@ -14,11 +14,6 @@ const STRIPE_TEST_ENV = {
   STRIPE_WEBHOOK_SECRET: process.env['STRIPE_WEBHOOK_SECRET'] ?? 'whsec_fakesecretfortesting000000000000',
 }
 
-// Tests below require a live or test-mode Stripe key that can make real API calls.
-// They are skipped when only a fake key is present.
-const hasLiveStripeKey = (process.env['STRIPE_SECRET_KEY'] ?? '').startsWith('sk_test_') &&
-  process.env['STRIPE_SECRET_KEY'] !== 'sk_test_fakekeyfortesting00000000000'
-
 await suite('POST /api/billing/portal', async () => {
   await test('flag and auth gating', async (t) => {
     const app = await build(t, STRIPE_TEST_ENV)
@@ -103,18 +98,20 @@ await suite('POST /api/billing/portal', async () => {
 
   // Each Stripe integration test gets its own outer test() so build(t) cleanup
   // ordering is correct (subtest cleanups run before outer test's app.close).
-  await test('attempts Stripe portal creation and returns error with fake key', async (t) => {
-    if (hasLiveStripeKey) {
-      t.skip('Using live Stripe key; skipping fake-key error path test')
-      return
-    }
-
+  await test('returns 500 when Stripe portal creation fails', async (t) => {
     const app = await build(t, STRIPE_TEST_ENV)
 
-    await t.test('fake key Stripe error', async (t) => {
+    await t.test('surfaces Stripe API error as 500', async (t) => {
       await enableBillingFlags(app, t)
       const user = await createTestUser(app, t)
       await insertStripeCustomer(app, t, { userId: user.userId })
+
+      assert.ok(app.billing.stripe)
+      const create = t.mock.method(app.billing.stripe.billingPortal.sessions, 'create', async () => {
+        throw Object.assign(new Error('Invalid API Key provided'), {
+          type: 'StripeAuthenticationError',
+        })
+      })
 
       const res = await app.inject({
         method: 'POST',
@@ -122,15 +119,8 @@ await suite('POST /api/billing/portal', async () => {
         headers: { authorization: `Bearer ${user.token}` },
       })
 
-      // Stripe rejects the fake key with an auth error, surfaced as 500
-      assert.ok(
-        res.statusCode === 500 || res.statusCode === 401,
-        `Should return 500 or 401 when Stripe rejects fake key, got ${res.statusCode}`
-      )
+      assert.strictEqual(res.statusCode, 500)
+      assert.strictEqual(create.mock.callCount(), 1)
     })
   })
-
-  // Note: A live portal test is omitted because the billing portal requires a real
-  // Stripe customer ID that exists in the Stripe account, which is not feasible
-  // to set up in automated tests without a pre-existing customer fixture.
 })

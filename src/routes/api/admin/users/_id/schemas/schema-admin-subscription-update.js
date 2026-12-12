@@ -12,6 +12,7 @@ export const schemaAdminSubscriptionUpdate = /** @type {const} @satisfies {JSONS
     display_name: {
       type: 'string',
       minLength: 1,
+      pattern: '\\S',
       description: 'Human-readable label (e.g. "Friends & Family", "Gift").',
     },
     current_period_end: {

@@ -109,3 +109,56 @@ test('BillingField renders trial_end for trialing subscriptions and handles null
   assert.ok(text.includes('Payment: link'))
   assert.ok(!text.includes('ending in'))
 })
+
+test('BillingField omits limit in usage display when bookmarks_limit is null', async t => {
+  const dom = new JSDOM('<dl></dl>')
+  /** @type {Array<[string, PropertyDescriptor | undefined]>} */
+  const descriptors = ['window', 'document'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document })
+  const container = dom.window.document.querySelector('dl')
+  assert.ok(container)
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } })
+  t.after(async () => {
+    await act(() => { render(null, container) })
+    client.clear()
+    dom.window.close()
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+
+  /** @type {TypeBillingSubscriptionReadClient} */
+  const freeUnlimitedBilling = {
+    active: false,
+    subscription: {
+      provider: null,
+      display_name: null,
+      status: null,
+      current_period_end: null,
+      cancel_at: null,
+      cancel_at_period_end: false,
+      trial_end: null,
+      payment_method: null,
+    },
+    usage: {
+      bookmarks_this_month: 3,
+      bookmarks_limit: null,
+      window_start: '2026-10-01T00:00:00.000Z',
+      window_end: '2026-11-01T00:00:00.000Z',
+    },
+  }
+
+  client.setQueryData(['flags', state.apiUrl], { billing_enabled: true, subscriptions_required: false })
+  client.setQueryData(['billing', state.apiUrl], freeUnlimitedBilling)
+
+  await act(async () => {
+    render(html`<${QueryClientProvider} client=${client}><${BillingField} /><//>`, container)
+  })
+
+  const text = container.textContent ?? ''
+  assert.ok(text.includes('Usage: 3 bookmarks this month'))
+  assert.ok(!text.includes('of  bookmarks'))
+})

@@ -257,7 +257,9 @@ export const BillingField = () => {
         ${billing?.usage
 ? html`
           <div>
-            <strong>Usage:</strong> ${billing.usage.bookmarks_this_month} of ${billing.usage.bookmarks_limit} bookmarks this month
+            <strong>Usage:</strong> ${billing.usage.bookmarks_limit !== null
+              ? `${billing.usage.bookmarks_this_month} of ${billing.usage.bookmarks_limit} bookmarks this month`
+              : `${billing.usage.bookmarks_this_month} bookmarks this month`}
           </div>
         `
 : null}

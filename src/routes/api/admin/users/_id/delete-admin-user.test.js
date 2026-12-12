@@ -217,5 +217,53 @@ await suite('DELETE /api/admin/users/:id', async () => {
       const userRow = await app.pg.query('SELECT id FROM users WHERE id = $1', [target.userId])
       assert.strictEqual(userRow.rows.length, 0)
     })
+
+    await t.test('continues deletion when a subscription is already canceled between list and cancel', async (t) => {
+      const admin = await createTestUser(app, t, { admin: true })
+      const target = await createTestUser(app, t)
+      const { stripeCustomerId } = await insertStripeCustomer(app, t, { userId: target.userId })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const list = t.mock.fn(async () => ({
+        has_more: false,
+        data: [{ id: 'sub_raced_cancel', status: 'active' }],
+      }))
+      const cancel = t.mock.fn(async () => {
+        throw Object.assign(new Error('No such subscription or already canceled'), {
+          type: 'StripeInvalidRequestError',
+        })
+      })
+      const retrieve = t.mock.fn(async (/** @type {string} */ id) => ({
+        id,
+        status: 'canceled',
+      }))
+      const del = t.mock.fn(async (/** @type {string} */ _id) => ({ deleted: true }))
+
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        subscriptions: { list, cancel, retrieve },
+        customers: { del },
+      }))
+
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/api/admin/users/${target.userId}`,
+        headers: { authorization: `Bearer ${admin.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 200)
+      assert.deepStrictEqual(res.json(), { status: 'ok' })
+      assert.strictEqual(cancel.mock.callCount(), 1)
+      assert.strictEqual(retrieve.mock.callCount(), 1)
+      assert.deepStrictEqual(retrieve.mock.calls[0]?.arguments, ['sub_raced_cancel'])
+      assert.strictEqual(del.mock.callCount(), 1)
+      assert.deepStrictEqual(del.mock.calls[0]?.arguments, [stripeCustomerId])
+
+      const userRow = await app.pg.query('select id from users where id = $1', [target.userId])
+      assert.strictEqual(userRow.rows.length, 0)
+    })
   })
 })

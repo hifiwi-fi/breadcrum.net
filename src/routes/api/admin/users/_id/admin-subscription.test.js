@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 /**
  * @import { Stripe } from 'stripe'
  */
-import { build } from '../../../../../test/helper.js'
+import { build } from '#test/helper.js'
 import {
   createTestUser,
   insertCustomSubscription,
@@ -84,6 +84,20 @@ await suite('Admin user subscription & billing-sync routes', async () => {
   await test('PUT /api/admin/users/:id/custom-subscription', async (t) => {
     const app = await build(t, STRIPE_TEST_ENV)
 
+    await t.test('returns 400 when display_name is whitespace-only', async (t) => {
+      const admin = await createTestUser(app, t, { admin: true })
+      const target = await createTestUser(app, t)
+
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/admin/users/${target.userId}/custom-subscription`,
+        headers: { authorization: `Bearer ${admin.token}` },
+        payload: { display_name: '   ', current_period_end: null },
+      })
+
+      assert.strictEqual(res.statusCode, 400)
+    })
+
     await t.test('returns 404 when target user does not exist', async (t) => {
       const admin = await createTestUser(app, t, { admin: true })
       const missingUserId = randomUUID()
@@ -101,7 +115,7 @@ await suite('Admin user subscription & billing-sync routes', async () => {
     await t.test('returns 500 when user has a Stripe customer but Stripe is not configured', async (t) => {
       const admin = await createTestUser(app, t, { admin: true })
       const target = await createTestUser(app, t)
-      await insertStripeCustomer(app, t, { userId: target.userId, stripeCustomerId: 'cus_unconfigured' })
+      await insertStripeCustomer(app, t, { userId: target.userId })
 
       const originalStripe = app.billing.stripe
       app.billing.stripe = null
@@ -122,7 +136,7 @@ await suite('Admin user subscription & billing-sync routes', async () => {
     await t.test('returns 409 conflict when user has an active Stripe subscription', async (t) => {
       const admin = await createTestUser(app, t, { admin: true })
       const target = await createTestUser(app, t)
-      await insertStripeCustomer(app, t, { userId: target.userId, stripeCustomerId: 'cus_active_sub' })
+      await insertStripeCustomer(app, t, { userId: target.userId })
 
       const originalStripe = app.billing.stripe
       t.after(() => {
@@ -188,10 +202,10 @@ await suite('Admin user subscription & billing-sync routes', async () => {
       assert.deepStrictEqual(updateRes.json(), { status: 'updated' })
 
       const subRow = await app.pg.query(
-        `SELECT cs.display_name, cs.current_period_end
-         FROM subscriptions s
-         JOIN custom_subscriptions cs ON cs.subscription_id = s.id
-         WHERE s.user_id = $1`,
+        `select cs.display_name, cs.current_period_end
+         from subscriptions s
+         join custom_subscriptions cs on cs.subscription_id = s.id
+         where s.user_id = $1`,
         [target.userId]
       )
       assert.strictEqual(subRow.rows[0]?.display_name, 'Updated Grant')
@@ -217,7 +231,7 @@ await suite('Admin user subscription & billing-sync routes', async () => {
       assert.deepStrictEqual(res.json(), { status: 'deleted' })
 
       const subRow = await app.pg.query(
-        'SELECT id FROM subscriptions WHERE user_id = $1',
+        'select id from subscriptions where user_id = $1',
         [target.userId]
       )
       assert.strictEqual(subRow.rows.length, 0)
@@ -243,7 +257,7 @@ await suite('Admin user subscription & billing-sync routes', async () => {
     await t.test('syncs Stripe subscription and returns 200', async (t) => {
       const admin = await createTestUser(app, t, { admin: true })
       const target = await createTestUser(app, t)
-      await insertStripeCustomer(app, t, { userId: target.userId, stripeCustomerId: 'cus_admin_sync' })
+      await insertStripeCustomer(app, t, { userId: target.userId })
 
       const originalStripe = app.billing.stripe
       t.after(() => {

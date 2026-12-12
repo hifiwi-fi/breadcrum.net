@@ -12,10 +12,10 @@ import { useLSP } from '#hooks/useLSP.js'
 import { mountPage } from '#client/lib/mount-page.js'
 
 /**
- * @typedef {'boolean' | 'string' | 'number'} FlagType
+ * @typedef {'boolean' | 'string' | 'number' | 'integer'} FlagType
  * @typedef {{ type: 'boolean', default: boolean, description: string }} BooleanFlagMeta
  * @typedef {{ type: 'string', default: string, description: string }} StringFlagMeta
- * @typedef {{ type: 'number', default: number, description: string }} NumberFlagMeta
+ * @typedef {{ type: 'number' | 'integer', default: number, description: string, minimum?: number }} NumberFlagMeta
  * @typedef {BooleanFlagMeta | StringFlagMeta | NumberFlagMeta} FlagMeta
  * @typedef {Record<string, FlagMeta>} FlagDefinitions
  * @typedef {Record<string, boolean | string | number>} FlagValues
@@ -132,11 +132,19 @@ export const Page = () => {
 
       if (flagMeta.type === 'boolean') {
         payload[flag] = formElement.checked
-      } else if (flagMeta.type === 'number') {
+      } else if (flagMeta.type === 'number' || flagMeta.type === 'integer') {
         const rawValue = formElement.value.trim()
         const parsed = Number(rawValue)
         if (rawValue === '' || !Number.isFinite(parsed)) {
           setValidationError(new Error(`Invalid numeric value for flag "${flag}"`))
+          return
+        }
+        if (flagMeta.type === 'integer' && !Number.isInteger(parsed)) {
+          setValidationError(new Error(`Flag "${flag}" must be an integer`))
+          return
+        }
+        if (flagMeta.minimum !== undefined && parsed < flagMeta.minimum) {
+          setValidationError(new Error(`Flag "${flag}" must be at least ${flagMeta.minimum}`))
           return
         }
         payload[flag] = parsed
@@ -225,6 +233,7 @@ const FlagEntry = ({ flag, flagMeta, serverValue, disabled }) => {
           disabled=${disabled}
           serverValue=${serverValue}
           defaultValue=${flagMeta.default}
+          minimum=${'minimum' in flagMeta ? flagMeta.minimum : undefined}
           flag=${flag}
         />
       </div>
@@ -353,20 +362,31 @@ const NoticeMessageEntry = ({
  *   disabled: boolean,
  *   flag: string,
  *   serverValue?: boolean | string | number,
- *   defaultValue: boolean | string | number
+ *   defaultValue: boolean | string | number,
+ *   minimum?: number | undefined
  * }} TypeMapProps
  */
 
 /**
  * @type {FunctionComponent<TypeMapProps>}
  */
-const TypeMap = ({ type, disabled, flag, serverValue, defaultValue }) => {
+const TypeMap = ({ type, disabled, flag, serverValue, defaultValue, minimum }) => {
   switch (type) {
     case 'boolean': {
       return html`<input class="bc-admin-flags-checkbox" id=${flag} disabled=${disabled} type='checkbox' name=${flag} checked=${serverValue ?? defaultValue} />`
     }
-    case 'number': {
-      return html`<input class="bc-admin-flags-input" id=${flag} disabled=${disabled} type='number' name=${flag} defaultValue=${serverValue ?? defaultValue} />`
+    case 'number':
+    case 'integer': {
+      return html`<input
+        class="bc-admin-flags-input"
+        id=${flag}
+        disabled=${disabled}
+        type="number"
+        name=${flag}
+        step=${type === 'integer' ? '1' : 'any'}
+        min=${minimum}
+        defaultValue=${serverValue ?? defaultValue}
+      />`
     }
     default: {
       return html`<input class="bc-admin-flags-input" id=${flag} disabled=${disabled} name=${flag} defaultValue=${serverValue ?? defaultValue} />`
