@@ -200,10 +200,10 @@ export async function putBookmark (fastify, _opts) {
           const tagsResults = await client.query(createTags)
 
           const applyTags = SQL`
-          INSERT INTO bookmarks_tags (bookmark_id, tag_id)
+          INSERT INTO bookmarks_tags (bookmark_id, tag_id, owner_id)
           VALUES
             ${SQL.glue(
-              tagsResults.rows.map(tag => SQL`(${bookmarkId},${tag.id})`),
+              tagsResults.rows.map(tag => SQL`(${bookmarkId}, ${tag.id}, ${userId})`),
               ' , '
             )}
           ON CONFLICT (bookmark_id, tag_id)
@@ -216,6 +216,7 @@ export async function putBookmark (fastify, _opts) {
           const removeOldTags = SQL`
           DELETE FROM bookmarks_tags
           WHERE bookmark_id = ${bookmarkId}
+            AND owner_id = ${userId}
             AND tag_id NOT IN (${SQL.glue(tagsResults.rows.map(tag => SQL`${tag.id}`), ', ')})
         `
 
@@ -225,6 +226,7 @@ export async function putBookmark (fastify, _opts) {
           const removeAllTags = SQL`
           DELETE FROM bookmarks_tags
           WHERE bookmark_id = ${bookmarkId}
+            AND owner_id = ${userId}
         `
 
           await client.query(removeAllTags)

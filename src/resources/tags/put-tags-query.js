@@ -45,10 +45,10 @@ export async function putTagsQuery ({
   const tagsResults = await pg.query(createTags)
 
   const applyTags = SQL`
-    insert into bookmarks_tags (bookmark_id, tag_id)
+    insert into bookmarks_tags (bookmark_id, tag_id, owner_id)
     values
     ${SQL.glue(
-      tagsResults.rows.map(tag => SQL`(${bookmarkId},${tag.id})`),
+      tagsResults.rows.map(tag => SQL`(${bookmarkId}, ${tag.id}, ${userId})`),
       ' , '
     )};`
 
