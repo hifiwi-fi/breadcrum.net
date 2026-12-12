@@ -2,9 +2,12 @@
 
 ## Status
 
-Draft and exploratory.
-No architectural decisions are locked in yet.
-This document captures the data model, schema-based multiformat design, delivery options (including how PR #953 `/api/delta` interacts with export), and open questions to iterate on before implementation.
+Phase 1 uses Option A: an authenticated streaming HTTP download independent of `/api/delta`.
+It exports normalized JSON v1 with top-level tag records, full archive content and sensitive bookmarks by default, and switches to omit either.
+Phase 1 does not include section selection, bookmark filters beyond the sensitive switch, or alternate formats.
+Processing failures are represented without internal diagnostics, and out-of-range database integers use exact decimal strings.
+The API, public schema, and account download form are documented in the [account guide](../src/client/docs/account/README.md#data-export).
+The alternatives and open decisions below are retained for future phases.
 
 ## Goals
 
