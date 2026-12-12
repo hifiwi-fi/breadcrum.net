@@ -13,6 +13,8 @@ import SQL from '@nearform/sql'
  * @property {string} [bookmarkId] - Specific ID of the bookmark.
  * @property {string} [before] - Date string to get bookmarks before this date.
  * @property {string} [after] - Date string to get bookmarks after this date.
+ * @property {string} [beforeId] - Bookmark supplying the exact sort key for a before cursor.
+ * @property {string} [afterId] - Bookmark supplying the exact sort key for an after cursor.
  * @property {string} [url] - URL of the bookmark.
  * @property {boolean} [sensitive=false] - If true, includes sensitive bookmarks.
  * @property {boolean} [starred] - If true, includes only starred bookmarks.
@@ -73,6 +75,8 @@ export const getBookmarksQuery = ({
   bookmarkId,
   before,
   after,
+  beforeId,
+  afterId,
   url,
   sensitive,
   starred,
@@ -93,8 +97,8 @@ export const getBookmarksQuery = ({
             : SQL``}
           where bm.owner_id = ${ownerId}
           ${bookmarkId ? SQL`and bm.id = ${bookmarkId}` : SQL``}
-          ${before ? SQL`and bm.created_at < ${before}` : SQL``}
-          ${after ? SQL`and bm.created_at >= ${after}` : SQL``}
+          ${before ? bookmarkCursor({ ownerId, date: before, id: beforeId, newer: false }) : SQL``}
+          ${after ? bookmarkCursor({ ownerId, date: after, id: afterId, newer: true }) : SQL``}
           ${url ? SQL`and url = ${url}` : SQL``}
           ${!sensitive ? SQL`and sensitive = false` : SQL``}
           ${starred ? SQL`and starred = true` : SQL``}
@@ -142,6 +146,26 @@ export const getBookmarksQuery = ({
       `
 
   return boomkmarksQuery
+}
+
+/**
+ * @param {{ ownerId: string, date: string, id: string | undefined, newer: boolean }} cursor
+ * @returns {SQL.SqlStatement}
+ */
+function bookmarkCursor ({ ownerId, date, id, newer }) {
+  const legacy = newer ? SQL`bm.created_at >= ${date}` : SQL`bm.created_at < ${date}`
+  if (!id) return SQL`and ${legacy}`
+
+  // Use the exact database timestamp and match DESC NULLS FIRST for title.
+  // URL is unique within an owner, so the sort key needs no extra tie-breaker.
+  return SQL`and coalesce(
+    (bm.created_at, bm.title is null, coalesce(bm.title, ''), bm.url)
+      ${newer ? SQL`>` : SQL`<`}
+      (select cursor.created_at, cursor.title is null, coalesce(cursor.title, ''), cursor.url
+       from bookmarks cursor
+       where cursor.id = ${id} and cursor.owner_id = ${ownerId}),
+    ${legacy}
+  )`
 }
 
 /**

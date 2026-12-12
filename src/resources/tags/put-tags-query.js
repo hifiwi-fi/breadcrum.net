@@ -28,17 +28,16 @@ export async function putTagsQuery ({
   pg = pg ?? /** @type {FastifyInstance & { pg: PgClient }} */ (fastify).pg
 
   if (!pg) throw new Error('A postgres client is required')
+  if (tags.length === 0) return
 
   const createTags = SQL`
     insert into tags (name, owner_id)
-    values
-    ${SQL.glue(
-      tags.map(tag => SQL`(${tag},${userId})`),
-      ' , '
-    )}
+    select distinct on (tag::citext) tag::citext, ${userId}::uuid
+    from unnest(${tags}::text[]) with ordinality as input(tag, position)
+    order by tag::citext, position
     on conflict (name, owner_id)
     do update
-    set name = EXCLUDED.name
+    set name = excluded.name
     returning id, name, created_at, updated_at;`
 
   /** @type {QueryResult<{ id: string, name: string, created_at: Date, updated_at: Date }>} */
@@ -50,7 +49,8 @@ export async function putTagsQuery ({
     ${SQL.glue(
       tagsResults.rows.map(tag => SQL`(${bookmarkId},${tag.id})`),
       ' , '
-    )};`
+    )}
+    on conflict (bookmark_id, tag_id) do nothing;`
 
   await pg.query(applyTags)
 

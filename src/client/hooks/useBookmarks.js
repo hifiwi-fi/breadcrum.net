@@ -16,6 +16,8 @@ import { useLSP } from './useLSP.js'
  * @property {TypeBookmarkReadClient[] | null} bookmarks
  * @property {Date | null} before
  * @property {Date | null} after
+ * @property {string | null} beforeId
+ * @property {string | null} afterId
  * @property {boolean} top
  */
 
@@ -23,7 +25,7 @@ export function useBookmarks () {
   const { user } = useUser({ required: false })
   const state = useLSP()
   const { searchParamsAll } = useSearchParamsAll()
-  const { setParams } = useSearchParams(['before', 'after'])
+  const { setParams } = useSearchParams(['before', 'after', 'before_id', 'after_id'])
 
   const queryString = useMemo(() => (searchParamsAll ? searchParamsAll.toString() : ''), [searchParamsAll])
   const queryKey = useMemo(() => ([
@@ -74,6 +76,8 @@ export function useBookmarks () {
           bookmarks: body?.data ?? null,
           before: body?.pagination?.before ? new Date(body?.pagination?.before) : null,
           after: body?.pagination?.after ? new Date(body?.pagination?.after) : null,
+          beforeId: body?.pagination?.before_id ?? null,
+          afterId: body?.pagination?.after_id ?? null,
           top,
         }
       }
@@ -84,14 +88,14 @@ export function useBookmarks () {
 
   const { data, error, isPending, isPlaceholderData, refetch } = bookmarksQuery
 
-  // Cursor cleanup: when the server signals we're at the first page, remove stale
-  // before/after params from the URL. Runs in an effect (not queryFn) to keep
-  // queryFn pure. setParams is idempotent — no-op if params already absent.
+  // Keep an anchored reverse page when it has results: after a date jump it
+  // may be shorter than a fresh first page, which would repeat older rows.
+  const anchoredAfter = searchParamsAll?.has('after_id')
   useEffect(() => {
-    if (!isPlaceholderData && data?.top) {
-      setParams({ before: null, after: null })
+    if (!isPlaceholderData && data?.top && !(anchoredAfter && data.bookmarks?.length)) {
+      setParams({ before: null, after: null, before_id: null, after_id: null })
     }
-  }, [data, isPlaceholderData, setParams])
+  }, [anchoredAfter, data, isPlaceholderData, setParams])
 
   const reloadBookmarks = useCallback(async () => {
     await refetch()
@@ -107,14 +111,20 @@ export function useBookmarks () {
   if (before) {
     beforeParams = new URLSearchParams(searchParamsAll ?? '')
     beforeParams.set('before', String(before.valueOf()))
+    beforeParams.delete('before_id')
     beforeParams.delete('after')
+    beforeParams.delete('after_id')
+    if (data?.beforeId) beforeParams.set('before_id', data.beforeId)
   }
 
   let afterParams
   if (after) {
     afterParams = new URLSearchParams(searchParamsAll ?? '')
     afterParams.set('after', String(after.valueOf()))
+    afterParams.delete('after_id')
     afterParams.delete('before')
+    afterParams.delete('before_id')
+    if (data?.afterId) afterParams.set('after_id', data.afterId)
   }
 
   return {

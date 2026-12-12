@@ -62,6 +62,7 @@ async function workerHarness (t, envData) {
         resolveEpisodeQ: { name: 'resolveEpisode', send: unexpectedSend, insert: unexpectedSend },
         resolveArchiveQ: { name: 'resolveArchive', send: unexpectedSend, insert: unexpectedSend },
         resolveBookmarkQ: { name: 'resolveBookmark', send: unexpectedSend, insert: unexpectedSend },
+        importBookmarksQ: { name: 'importBookmarks', send: unexpectedSend },
         cleanupAuthTokensQ: { name: 'cleanupAuthTokens' },
         cleanupStaleResolutionsQ: { name: 'cleanupStaleResolutions' },
       },
@@ -74,16 +75,16 @@ async function workerHarness (t, envData) {
   return { app, boss }
 }
 
-test('workers activate only at ready with shared decorators and original schedules/concurrency', async t => {
+test('workers activate only at ready with shared decorators and configured schedules/concurrency', async t => {
   const { app, boss } = await workerHarness(t)
   assert.equal(boss.work.mock.callCount(), 0)
   assert.equal(boss.schedule.mock.callCount(), 0)
   await app.ready()
-  assert.equal(boss.work.mock.callCount(), 8)
+  assert.equal(boss.work.mock.callCount(), 11)
   assert.deepEqual(boss.schedule.mock.calls.map(call => call.arguments[1]), ['0 3 * * *', '0 4 * * *'])
-  assert.deepEqual(Object.values(app.pgboss.workers).map(workers => workers.length), [2, 2, 2, 1, 1])
+  assert.deepEqual(Object.values(app.pgboss.workers).map(workers => workers.length), [2, 2, 2, 2, 1, 1, 1])
   await app.close()
-  assert.equal(boss.offWork.mock.callCount(), 5)
+  assert.equal(boss.offWork.mock.callCount(), 7)
   assert.equal(boss.stop.mock.callCount(), 1)
 })
 
