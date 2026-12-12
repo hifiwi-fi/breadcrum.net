@@ -34,6 +34,8 @@ async function workerHarness (t, envData) {
       assert.deepEqual(options, { tz: 'UTC' })
       return `${name}:${cron}`
     }),
+    createQueue: t.mock.method(queueBoss, 'createQueue', async () => {}),
+    unschedule: t.mock.method(queueBoss, 'unschedule', async () => {}),
     offWork: t.mock.method(queueBoss, 'offWork', async () => {}),
     stop: t.mock.method(queueBoss, 'stop', async () => {}),
   }
@@ -85,6 +87,47 @@ test('workers activate only at ready with shared decorators and original schedul
   await app.close()
   assert.equal(boss.offWork.mock.callCount(), 5)
   assert.equal(boss.stop.mock.callCount(), 1)
+  assert.equal(boss.unschedule.mock.callCount(), 0)
+})
+
+test('GeoIP opt-in creates one exclusive queue consumer even with an invalid cron', async t => {
+  const { app, boss } = await workerHarness(t, {
+    GEOIP_REFRESH_ENABLED: true,
+    GEOIP_REFRESH_CRON: 'not a cron',
+    MAXMIND_ACCOUNT_ID: 'example-account',
+    MAXMIND_LICENSE_KEY: 'example-license',
+  })
+  await app.ready()
+  const [createQueueCall] = boss.createQueue.mock.calls
+  assert.ok(createQueueCall)
+  assert.equal(createQueueCall.arguments[0], 'refresh-geoip')
+  assert.equal(createQueueCall.arguments[1]?.policy, 'exclusive')
+  assert.deepEqual(app.pgboss.workers['refresh-geoip'], ['refresh-geoip-worker'])
+  assert.equal(boss.schedule.mock.callCount(), 2)
+  assert.equal(boss.unschedule.mock.callCount(), 0)
+  await app.close()
+  assert.equal(boss.offWork.mock.callCount(), 6)
+})
+
+test('incomplete GeoIP settings leave the schedule alone without starting a consumer', async t => {
+  const { app, boss } = await workerHarness(t, { GEOIP_REFRESH_ENABLED: true, GEOIP_STORAGE_DRIVER: 'b2' })
+  await app.ready()
+  assert.equal(boss.createQueue.mock.callCount(), 0)
+  assert.equal(app.pgboss.workers['refresh-geoip'], undefined)
+  assert.equal(boss.schedule.mock.callCount(), 2)
+  assert.equal(boss.unschedule.mock.callCount(), 0)
+})
+
+test('production does not consume GeoIP jobs with the machine-local storage default', async t => {
+  const { app, boss } = await workerHarness(t, {
+    NODE_ENV: 'production',
+    GEOIP_REFRESH_ENABLED: true,
+    MAXMIND_ACCOUNT_ID: 'example-account',
+    MAXMIND_LICENSE_KEY: 'example-license',
+  })
+  await app.ready()
+  assert.equal(boss.createQueue.mock.callCount(), 0)
+  assert.equal(app.pgboss.workers['refresh-geoip'], undefined)
 })
 
 test('job errors carry isolated user/job scopes without leaking into the surrounding request', async t => {

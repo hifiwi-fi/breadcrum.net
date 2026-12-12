@@ -38,6 +38,39 @@ test('runtime role selects the schema and defaults before resource startup', () 
   assert.throws(() => loadRuntimeConfig({ ...isolated, processEnv: { APP_ROLE: 'worker', PORT: '65536' } }), /PORT/)
 })
 
+test('production roles ignore each other’s GeoIP configuration and credentials', () => {
+  const api = loadConfig('api', {
+    ...isolated,
+    processEnv: {
+      NODE_ENV: 'production',
+      COOKIE_SECRET: 'test-cookie',
+      JWT_SECRET: 'test-jwt',
+      GEOIP_REFRESH_ENABLED: 'not a boolean',
+      MAXMIND_ACCOUNT_ID: 'worker-account',
+      GEOIP_B2_WRITE_SECRET_ACCESS_KEY: 'worker-key',
+      GEOIP_B2_READ_SECRET_ACCESS_KEY: 'api-key',
+    },
+  })
+  assert.equal(api.GEOIP_REFRESH_ENABLED, false)
+  assert.equal(api.MAXMIND_ACCOUNT_ID, undefined)
+  assert.equal(api.GEOIP_B2_WRITE_SECRET_ACCESS_KEY, undefined)
+  assert.equal(api.GEOIP_B2_READ_SECRET_ACCESS_KEY, 'api-key')
+
+  const worker = loadConfig('worker', {
+    ...isolated,
+    processEnv: {
+      ENV: 'production',
+      GEOIP_BOOTSTRAP_ENABLED: 'not a boolean',
+      GEOIP_DATA_DIR: '',
+      GEOIP_B2_READ_SECRET_ACCESS_KEY: 'api-key',
+      GEOIP_B2_WRITE_SECRET_ACCESS_KEY: 'worker-key',
+    },
+  })
+  assert.equal(worker.GEOIP_BOOTSTRAP_ENABLED, true)
+  assert.equal(worker.GEOIP_B2_READ_SECRET_ACCESS_KEY, undefined)
+  assert.equal(worker.GEOIP_B2_WRITE_SECRET_ACCESS_KEY, 'worker-key')
+})
+
 test('explicit factory roles override stray environment and envData roles without mutation', () => {
   const before = { ...process.env }
   for (const role of /** @type {const} */ (['api', 'worker', 'all'])) {

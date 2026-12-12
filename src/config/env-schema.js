@@ -8,7 +8,7 @@ import { mergeEnvSchemas } from './merge-env-schemas.js'
 import { authEnvSchema } from '#plugins/api/auth.env-schema.js'
 import { cookieEnvSchema } from '#plugins/api/cookie.env-schema.js'
 import { emailEnvSchema } from '#plugins/api/email.env-schema.js'
-import { geoipEnvSchema } from '#plugins/api/geoip.env-schema.js'
+import { geoipEnvSchema, geoipStorageEnvSchema } from '#plugins/api/geoip.env-schema.js'
 import { helmetEnvSchema } from '#plugins/api/helmet.env-schema.js'
 import { jwtEnvSchema } from '#plugins/api/jwt.env-schema.js'
 import { rateLimitEnvSchema } from '#plugins/api/rate-limit.env-schema.js'
@@ -18,7 +18,7 @@ import { otelMetricsEnvSchema } from '#plugins/shared/otel-metrics.env-schema.js
 import { pgEnvSchema } from '#plugins/shared/pg.env-schema.js'
 import { redisEnvSchema } from '#plugins/shared/redis.env-schema.js'
 import { sentryEnvSchema } from '#plugins/shared/sentry.env-schema.js'
-import { pgbossEnvSchema } from '#plugins/worker/pgboss.env-schema.js'
+import { geoipRefreshEnvSchema, pgbossEnvSchema } from '#plugins/worker/pgboss.env-schema.js'
 import { roleDefaults } from './role.js'
 
 const common = mergeEnvSchemas(/** @type {const} */ ([
@@ -28,6 +28,8 @@ const common = mergeEnvSchemas(/** @type {const} */ ([
   sentryEnvSchema,
   ytDlpEnvSchema,
   pgbossEnvSchema,
+  geoipStorageEnvSchema,
+  geoipRefreshEnvSchema,
 ]))
 const api = mergeEnvSchemas(/** @type {const} */ ([
   authEnvSchema,
@@ -48,6 +50,7 @@ export const envSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   properties: {
     APP_ROLE: { type: 'string', enum: ['api', 'worker', 'all'] },
     ENV: { type: 'string', default: 'development' },
+    NODE_ENV: { type: 'string' },
     FASTIFY_LOG_LEVEL: { type: 'string', enum: ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'], default: 'info' },
     HOST: { type: 'string', default: 'localhost:3000' },
     TRANSPORT: { enum: ['http', 'https'], default: 'http' },
@@ -62,6 +65,13 @@ export const envSchema = /** @type {const} @satisfies {JSONSchema} */ ({
     ...api.properties,
   },
 })
+
+/** @param {Role} role */
+export function irrelevantGeoipEnvKeys (role) {
+  if (role === 'api') return Object.keys(geoipRefreshEnvSchema.properties)
+  if (role === 'worker') return Object.keys(geoipEnvSchema.properties)
+  return []
+}
 
 /** @param {Role} role */
 export function schemaForRole (role) {

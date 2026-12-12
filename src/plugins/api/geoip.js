@@ -1,18 +1,22 @@
 /**
- * @import { FastifyPluginAsync } from 'fastify'
- * @import { City } from '@maxmind/geoip2-node'
+ * @import { FastifyBaseLogger, FastifyPluginAsync } from 'fastify'
+ * @import { City, ReaderModel } from '@maxmind/geoip2-node'
+ * @import { GeoipRelease, GeoipStorage } from '#resources/geoip/storage.js'
  */
 import fp from 'fastify-plugin'
 import { Reader, AddressNotFoundError, ValueError } from '@maxmind/geoip2-node'
-import { constants as fsConstants } from 'node:fs'
-import { access } from 'node:fs/promises'
-import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { updateGeoipDatabase } from '#lib/geoip-download.js'
+import { createHash } from 'node:crypto'
+import { createReadStream, unwatchFile, watchFile } from 'node:fs'
+import { mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { createGeoipStorage } from '#resources/geoip/storage.js'
 
-const defaultGeoipPath = join(process.cwd(), 'data', 'geoip', 'GeoLite2-City.mmdb')
-const defaultGeoipDir = join(process.cwd(), 'data', 'geoip')
-const geoipStartupUpdateTimeoutMs = 10_000
+const geoipFilename = 'GeoLite2-City.mmdb'
+const geoipStartupTimeoutMs = 16_000
+
+/** @typedef {Pick<GeoipStorage, 'getCurrentManifest' | 'downloadRelease'>} GeoipReadStorage */
+
+class GeoipBootstrapTimeoutError extends Error {}
 
 /**
  * @typedef {object} GeoIpRegion
@@ -70,62 +74,233 @@ export function countryIsoToFlagEmoji (countryIso) {
  * @param {number} [timeoutMs]
  * @returns {Promise<T>}
  */
-export async function withGeoipStartupTimeout (work, timeoutMs = geoipStartupUpdateTimeoutMs) {
-  const signal = AbortSignal.timeout(timeoutMs)
-  const timeoutPromise = sleep(timeoutMs, undefined, { ref: false }).then(() => {
-    throw new Error(`GeoIP database update timed out after ${timeoutMs}ms.`)
-  })
+export async function withGeoipStartupTimeout (work, timeoutMs = geoipStartupTimeoutMs) {
+  const controller = new AbortController()
+  /** @type {PromiseWithResolvers<never>} */
+  const timeout = Promise.withResolvers()
+  const timer = setTimeout(() => {
+    const error = new GeoipBootstrapTimeoutError(`GeoIP bootstrap timed out after ${timeoutMs}ms.`)
+    controller.abort(error)
+    timeout.reject(error)
+  }, timeoutMs)
 
-  return Promise.race([
-    work(signal),
-    timeoutPromise,
-  ])
+  try {
+    return await Promise.race([work(controller.signal), timeout.promise])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-export { geoipEnvSchema } from './geoip.env-schema.js'
+/**
+ * @param {string} path
+ * @param {AbortSignal} signal
+ */
+async function hashFile (path, signal) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path, { signal })) {
+    hash.update(chunk)
+  }
+  return hash.digest('hex')
+}
 
-/** @type {FastifyPluginAsync} */
-async function geoipPlugin (fastify) {
-  const { MAXMIND_ACCOUNT_ID, MAXMIND_LICENSE_KEY } = fastify.config
+/** @param {string} path */
+async function openCityReader (path) {
+  const reader = await Reader.open(path, { cache: { max: 10000 } })
+  try {
+    // city() checks the database edition before looking up the address.
+    reader.city('0.0.0.0')
+  } catch (err) {
+    if (!(err instanceof AddressNotFoundError)) throw err
+  }
+  return reader
+}
 
-  if (MAXMIND_ACCOUNT_ID && MAXMIND_LICENSE_KEY) {
+/**
+ * @param {string} path
+ * @param {GeoipRelease[]} releases
+ * @param {AbortSignal} signal
+ * @returns {Promise<{ release: GeoipRelease | undefined } | null>}
+ */
+async function inspectCache (path, releases, signal) {
+  try {
+    const file = await stat(path)
+    if (!file.isFile()) return null
+    const matches = releases.filter(release => release.size === file.size)
+    const sha256 = matches.length ? await hashFile(path, signal) : undefined
+    await openCityReader(path)
+    signal.throwIfAborted()
+    return { release: matches.find(release => release.sha256 === sha256) }
+  } catch {
+    signal.throwIfAborted()
+    return null
+  }
+}
+
+/**
+ * @param {GeoipReadStorage} storage
+ * @param {GeoipRelease} release
+ * @param {string} dataDir
+ * @param {Pick<FastifyBaseLogger, 'warn'>} log
+ * @param {AbortSignal} signal
+ */
+async function stageRelease (storage, release, dataDir, log, signal) {
+  signal.throwIfAborted()
+  let dir
+  let staged = false
+  let stage = 'staging-directory'
+  try {
+    await mkdir(dataDir, { recursive: true })
+    signal.throwIfAborted()
+    dir = await mkdtemp(join(dataDir, '.geoip-'))
+    signal.throwIfAborted()
+    const file = join(dir, geoipFilename)
+    stage = 'download'
+    await storage.downloadRelease(release, file, signal)
+    signal.throwIfAborted()
+    stage = 'size-check'
+    const downloaded = await stat(file)
+    if (!downloaded.isFile() || downloaded.size !== release.size) throw new Error('GeoIP database size mismatch')
+    stage = 'checksum-check'
+    if (await hashFile(file, signal) !== release.sha256) throw new Error('GeoIP database SHA256 mismatch')
+    stage = 'city-database-check'
+    await openCityReader(file)
+    signal.throwIfAborted()
+    staged = true
+    return { dir, file }
+  } catch {
+    signal.throwIfAborted()
+    // SDK errors may embed request headers or service response bodies.
+    log.warn({ stage }, 'GeoIP release could not be staged')
+  } finally {
+    if (dir && !staged) await rm(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * @param {object} options
+ * @param {GeoipReadStorage} options.storage
+ * @param {string} options.path
+ * @param {Pick<FastifyBaseLogger, 'warn'>} options.log
+ * @param {number} [options.timeoutMs]
+ */
+export async function bootstrapGeoip ({ storage, path, log, timeoutMs = geoipStartupTimeoutMs }) {
+  const deadline = performance.now() + timeoutMs
+  const staging = await withGeoipStartupTimeout(async signal => {
+    const manifest = await storage.getCurrentManifest(signal)
+    signal.throwIfAborted()
+    if (!manifest) return
+
+    const previous = manifest.previousReleases.toSorted((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+    const cache = await inspectCache(path, [manifest, ...previous], signal)
+    if (cache?.release === manifest) return
+
+    // The current pointer may be an intentional rollback. A fallback must not
+    // replace a usable cache unless the manifest establishes that it is newer.
+    const releases = [manifest, ...previous.filter(release => !cache || (
+      cache.release && Date.parse(release.publishedAt) > Date.parse(cache.release.publishedAt)
+    ))]
+    const dataDir = dirname(path)
+    for (const [index, release] of releases.entries()) {
+      const remaining = releases.length - index
+      if (remaining === 1) return stageRelease(storage, release, dataDir, log, signal)
+
+      // A healthy current release gets most of the budget regardless of history length.
+      const share = index === 0 ? 2 / 3 : 1 / remaining
+      const attemptMs = Math.max(1, Math.floor((deadline - performance.now()) * share))
+      try {
+        const staged = await withGeoipStartupTimeout(
+          attempt => stageRelease(storage, release, dataDir, log, AbortSignal.any([signal, attempt])),
+          attemptMs
+        )
+        if (staged) return staged
+      } catch (err) {
+        signal.throwIfAborted()
+        if (!(err instanceof GeoipBootstrapTimeoutError)) throw err
+        log.warn({ stage: 'attempt-timeout' }, 'GeoIP release could not be staged')
+      }
+    }
+  }, timeoutMs)
+
+  if (!staging) return
+  // Commit only after the timed phase has finished successfully. A late
+  // download can only write into its private staging directory.
+  try {
+    await rename(staging.file, path)
+  } finally {
+    await rm(staging.dir, { recursive: true, force: true })
+  }
+}
+
+export { geoipEnvSchema, geoipStorageEnvSchema } from './geoip.env-schema.js'
+
+/** @type {FastifyPluginAsync<{ inspection?: boolean }>} */
+async function geoipPlugin (fastify, { inspection }) {
+  const {
+    GEOIP_BOOTSTRAP_ENABLED,
+    GEOIP_DATA_DIR,
+    GEOIP_STORAGE_DRIVER,
+    GEOIP_STORAGE_PREFIX,
+    GEOIP_STORE_DIR,
+    GEOIP_B2_BUCKET,
+    GEOIP_B2_ENDPOINT,
+    GEOIP_B2_REGION,
+    GEOIP_B2_READ_ACCESS_KEY_ID,
+    GEOIP_B2_READ_SECRET_ACCESS_KEY,
+  } = fastify.config
+  const path = join(GEOIP_DATA_DIR, geoipFilename)
+
+  const bootstrapEnabled = GEOIP_BOOTSTRAP_ENABLED && !inspection
+  const missingReadCredentials = GEOIP_STORAGE_DRIVER === 'b2' && (!GEOIP_B2_READ_ACCESS_KEY_ID || !GEOIP_B2_READ_SECRET_ACCESS_KEY)
+  if (bootstrapEnabled && missingReadCredentials) {
+    fastify.log.warn('GeoIP B2 bootstrap requires API read credentials; using existing data if present')
+  } else if (bootstrapEnabled) {
+    let stage = 'storage-configuration'
     try {
-      await withGeoipStartupTimeout(signal => updateGeoipDatabase({
-        accountId: MAXMIND_ACCOUNT_ID,
-        licenseKey: MAXMIND_LICENSE_KEY,
-        editionId: 'GeoLite2-City',
-        dataDir: defaultGeoipDir,
-        signal,
-        logger: fastify.log,
-      }))
+      const storage = createGeoipStorage({
+        GEOIP_STORAGE_DRIVER,
+        GEOIP_STORAGE_PREFIX,
+        GEOIP_STORE_DIR,
+        GEOIP_B2_BUCKET,
+        GEOIP_B2_ENDPOINT,
+        GEOIP_B2_REGION,
+        GEOIP_B2_ACCESS_KEY_ID: GEOIP_B2_READ_ACCESS_KEY_ID,
+        GEOIP_B2_SECRET_ACCESS_KEY: GEOIP_B2_READ_SECRET_ACCESS_KEY,
+      })
+      stage = 'bootstrap'
+      await bootstrapGeoip({ storage, path, log: fastify.log })
     } catch (err) {
-      fastify.log.warn({ err }, 'GeoIP database update failed; using existing data if present')
+      fastify.log.warn({ stage, timedOut: err instanceof GeoipBootstrapTimeoutError }, 'GeoIP bootstrap failed; using existing data if present')
     }
   }
 
-  try {
-    await access(defaultGeoipPath, fsConstants.R_OK)
-  } catch (err) {
-    fastify.log.warn({ err, path: defaultGeoipPath }, 'GeoIP database missing; skipping GeoIP lookups')
-    return
-  }
-
+  /** @type {ReaderModel | undefined} */
   let reader
-  try {
-    reader = await Reader.open(defaultGeoipPath, {
-      cache: { max: 10000 },
-      watchForUpdates: true,
-      watchForUpdatesNonPersistent: true,
-    })
-  } catch (err) {
-    fastify.log.warn({ err, path: defaultGeoipPath }, 'GeoIP database failed to load; skipping GeoIP lookups')
-    return
+
+  // Keep the last good reader if an external replacement fails validation.
+  let generation = 0
+  async function reload () {
+    const started = ++generation
+    try {
+      const next = await openCityReader(path)
+      if (started === generation) reader = next
+    } catch {
+      if (started === generation) {
+        fastify.log.warn(reader
+          ? 'GeoIP replacement is not a usable City database; keeping existing data'
+          : 'GeoIP City database unavailable; skipping GeoIP lookups')
+      }
+    }
   }
+  watchFile(path, { persistent: false }, reload)
+  fastify.addHook('onClose', async () => {
+    generation++
+    unwatchFile(path, reload)
+  })
 
   /** @type {GeoIpLookup} */
   const geoip = {
     lookup (ip) {
-      if (!ip) return null
+      if (!reader || !ip) return null
       try {
         const response = reader.city(ip)
         return mapCityResponse(response)
@@ -134,14 +309,14 @@ async function geoipPlugin (fastify) {
           return null
         }
 
-        const error = /** @type {Error} */ (err)
-        fastify.log.debug({ err: error, ip }, 'GeoIP lookup failed')
+        fastify.log.debug('GeoIP lookup failed')
         return null
       }
     },
   }
 
-  fastify.decorate('geoip', geoip)
+  fastify.decorate('geoip', { getter: () => reader ? geoip : undefined })
+  await reload()
 }
 
 export default fp(geoipPlugin, {

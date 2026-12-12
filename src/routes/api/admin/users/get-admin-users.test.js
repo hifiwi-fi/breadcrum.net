@@ -1,6 +1,6 @@
 import { test, suite } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { build } from '#test/helper.js'
+import { buildWithGeoipFixture } from '#test/geoip-fixture.js'
 import { createTestUser } from '../pgboss/pgboss-test-utils.js'
 
 /**
@@ -20,25 +20,13 @@ function assertGeoipShape (geoip) {
 
 await suite('admin users geoip', async () => {
   await test('admin users geoip', async (t) => {
-    if (process.env['SKIP_GEOIP_TESTS'] === '1') {
-      t.skip('GeoIP database update failed; skipping GeoIP tests.')
-      return
-    }
-
-    const app = await build(t)
-    if (!app.hasDecorator('geoip')) {
-      if (process.env['CI']) {
-        t.skip('GeoIP database not available in CI; skipping enrichment checks.')
-        return
-      }
-      assert.fail('GeoIP plugin should decorate Fastify')
-    }
+    const app = await buildWithGeoipFixture(t)
 
     await t.test('returns geoip enrichment for last seen and registration IPs', async (t) => {
       const adminUser = await createTestUser(app, t, { admin: true })
 
-      await app.pg.query('UPDATE users SET registration_ip = $1 WHERE id = $2', ['2.2.2.2', adminUser.userId])
-      await app.pg.query('UPDATE auth_tokens SET ip = $1 WHERE owner_id = $2', ['1.1.1.1', adminUser.userId])
+      await app.pg.query('update users set registration_ip = $1 where id = $2', ['192.0.2.1', adminUser.userId])
+      await app.pg.query('update auth_tokens set ip = $1 where owner_id = $2', ['1.1.1.1', adminUser.userId])
 
       const response = await app.inject({
         method: 'GET',
@@ -56,6 +44,8 @@ await suite('admin users geoip', async () => {
 
       assertGeoipShape(adminRecord.geoip)
       assertGeoipShape(adminRecord.registration_geoip)
+      assert.equal(adminRecord.geoip.country_iso, 'US')
+      assert.equal(adminRecord.registration_geoip.country_iso, 'CA')
     })
   })
 })
