@@ -55,20 +55,6 @@ The suite needs a local PostgreSQL server and `redis-server` on `PATH`.
 Set `PLAYWRIGHT_DATABASE_URL` to override `DATABASE_URL` for the browser suite; use a local PostgreSQL role that can create databases.
 The suite creates, migrates, and drops its own PostgreSQL database and starts and stops its own Redis instance, without using the development database or Redis.
 
-## Worktree databases
-
-Create new development worktrees from `master` in Zed.
-The setup hook clones the local PostgreSQL database configured in the main worktree's `.env` and writes a private `.env` in the new worktree so both the app and `pnpm run migrate` use the clone.
-The main checkout must be at the local `master` commit, and its database must already reflect `master` migrations; changing Git branches does not change the database schema.
-Use a local PostgreSQL role that owns the source database and can create databases, and stop the main app and any other source database connections before cloning.
-Unset shell overrides for `DATABASE_URL` and `PG*` connection settings so the app and migration CLI use the worktree's `.env`.
-Existing `.env` files and symlinks are preserved and prevent automatic cloning; if replacing an old shared symlink, unlink it yourself (without touching its target) and rerun **setup worktree**.
-
-Stop the worktree app and run Zed's **clean up worktree database** task before deleting the worktree.
-Zed has no worktree removal hook, and plain `git worktree remove` does not drop the database.
-From the CLI, run `node src/scripts/worktree-db.js drop <worktree-path> <main-worktree-path>` before removing the worktree.
-Keep the generated `.env` and PostgreSQL ownership comment until cleanup is complete.
-
 ## Releasing
 
 Changelog and releases are automated with package scripts and GitHub Actions.

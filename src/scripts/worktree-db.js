@@ -13,10 +13,14 @@ import { pgEnvSchema } from '#plugins/shared/pg.env-schema.js'
 const prefix = 'breadcrum_worktree_'
 const marker = 'BREADCRUM_WORKTREE_DATABASE'
 
-/** @param {string} value */
+/**
+ * Require a loopback PostgreSQL endpoint with an explicit database name.
+ * Reject query parameters because node-postgres can use them to override connection fields.
+ * @param {string} value - Database URL read from a local `.env` file.
+ * @returns {URL} The validated URL.
+ */
 function localDatabaseUrl (value) {
   const url = URL.parse(value)
-  // Query parameters can override connection fields in node-postgres.
   if (!url || !['postgres:', 'postgresql:'].includes(url.protocol) ||
     !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
     !/^\/[^/]+$/.test(url.pathname) || url.search || url.hash) {
@@ -25,7 +29,10 @@ function localDatabaseUrl (value) {
   return url
 }
 
-/** @param {URL} url */
+/**
+ * Decode the connection settings shared by the maintenance client and Postgrator.
+ * @param {URL} url - Validated local PostgreSQL URL.
+ */
 function connectionFields (url) {
   return {
     host: url.hostname.replace(/^\[|\]$/g, ''),
@@ -37,8 +44,9 @@ function connectionFields (url) {
 }
 
 /**
- * @param {URL} url
- * @param {(client: Client) => Promise<void>} run
+ * Run database-level commands on the same server without connecting to the source or clone.
+ * @param {URL} url - Validated local URL used to select the server and credentials.
+ * @param {(client: Client) => Promise<void>} run - Operation to run against the `postgres` maintenance database.
  */
 async function withAdmin (url, run) {
   const client = new Client({ ...connectionFields(url), database: 'postgres', ssl: false, connectionTimeoutMillis: 5000 })
@@ -50,7 +58,10 @@ async function withAdmin (url, run) {
   }
 }
 
-/** @param {string} path */
+/**
+ * Inspect a worktree's `.env` without following symlinks, including dangling ones.
+ * @param {string} path - Absolute path to the worktree's `.env`.
+ */
 async function envStat (path) {
   try {
     return await lstat(path)
@@ -59,7 +70,11 @@ async function envStat (path) {
   }
 }
 
-/** @param {string} main */
+/**
+ * Require the main checkout to match local `master` before using its database as a template.
+ * This checks the Git commit, not whether the database has the matching migrations applied.
+ * @param {string} main - Absolute path to the main checkout.
+ */
 function assertMaster (main) {
   const [head, master] = execFileSync('git', ['rev-parse', 'HEAD', 'refs/heads/master'], {
     cwd: main,
@@ -69,8 +84,11 @@ function assertMaster (main) {
 }
 
 /**
- * @param {string} source
- * @param {Record<string, string>} overrides
+ * Preserve the source dotenv text and append overrides for both the app and Postgrator.
+ * Verify the appended values round-trip before creating the database.
+ * @param {string} source - Contents of the main checkout's `.env`.
+ * @param {Record<string, string>} overrides - Worktree-specific connection and ownership settings.
+ * @returns {string} Contents for the new worktree's `.env`.
  */
 function worktreeEnv (source, overrides) {
   let result = `${source}\n\n# Local worktree database (used by the app and Postgrator)\n`
@@ -86,6 +104,10 @@ function worktreeEnv (source, overrides) {
   return result
 }
 
+/**
+ * Create a PostgreSQL clone for a linked worktree or drop its existing clone.
+ * Cleanup requires both the worktree's private `.env` marker and the matching PostgreSQL database comment.
+ */
 async function main () {
   const [action, targetPath, mainPath] = process.argv.slice(2)
   if (!targetPath || !mainPath || (action !== 'create' && action !== 'drop')) {
@@ -150,7 +172,6 @@ async function main () {
   await withAdmin(url, async client => {
     await client.query(`create database ${identifier} template ${escapeIdentifier(database)}`)
     try {
-      // The ownership comment is checked separately from the .env before dropping.
       await client.query(`comment on database ${identifier} is '${owner}'`)
       await writeFile(envPath, config, { flag: 'wx', mode: 0o600 })
     } catch (error) {
