@@ -21,7 +21,7 @@ import { mountPage } from '#client/lib/mount-page.js'
 
 /** @type {FunctionComponent} */
 export const Page = () => {
-  useUser()
+  const { user } = useUser()
   const window = useWindow()
   const { searchParamsAll, pushState } = useSearchParamsAll()
 
@@ -63,6 +63,8 @@ export const Page = () => {
   }, [window])
 
   const dateParams = new URLSearchParams(searchParamsAll || '')
+  dateParams.delete('before_id')
+  dateParams.delete('after_id')
   const formatDateValue = (/** @type {Date | null} */ date) => {
     if (!date || Number.isNaN(date.valueOf())) return ''
     const year = date.getFullYear()
@@ -93,7 +95,7 @@ export const Page = () => {
   const topDateValue = formatDateValue(topBookmarkDate) || formatDateValue(cursorDate)
   const bottomDateValue = formatDateValue(bottomBookmarkDate) || formatDateValue(cursorDate)
 
-  const tagFilterRemovedParams = new URLSearchParams(searchParamsAll || '')
+  const tagFilterRemovedParams = new URLSearchParams(dateParams)
   const tagFilter = tagFilterRemovedParams.get('tag')
   tagFilterRemovedParams.delete('tag')
 
@@ -194,6 +196,7 @@ export const Page = () => {
         ${showEmptyState
           ? null
           : tc(BookmarkQuickAdd, { onSubmitUrl: handleQuickAdd })}
+        ${user && !user.disabled ? html`<a href="/bookmarks/import/">Import bookmarks</a>` : null}
         ${tagFilter ? html`<span class='bc-tag-filter-remove'>🏷${tagFilter}<a onClick=${onPageNav} href=${`./?${tagFilterRemovedParams}`}><sub>⊖</sub></a></span>` : null}
       </div>
       ${showEmptyState

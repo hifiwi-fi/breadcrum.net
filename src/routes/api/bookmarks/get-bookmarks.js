@@ -35,6 +35,16 @@ export async function getBookmarksHandler (fastify) {
               type: 'string',
               format: 'date-time',
             },
+            before_id: {
+              type: 'string',
+              format: 'uuid',
+              description: 'Use with before to page from the exact bookmark position. If unavailable, use the date boundary.',
+            },
+            after_id: {
+              type: 'string',
+              format: 'uuid',
+              description: 'Use with after to page from the exact bookmark position. If unavailable, use the date boundary.',
+            },
             per_page: {
               type: 'integer',
               minimum: 1,
@@ -68,6 +78,14 @@ export async function getBookmarksHandler (fastify) {
           dependencies: {
             before: { allOf: [{ not: { required: ['after', 'url'] } }] },
             after: { allOf: [{ not: { required: ['before', 'url'] } }] },
+            before_id: {
+              required: ['before'],
+              not: { anyOf: [{ required: ['after'] }, { required: ['url'] }] },
+            },
+            after_id: {
+              required: ['after'],
+              not: { anyOf: [{ required: ['before'] }, { required: ['url'] }] },
+            },
           },
         },
 
@@ -87,6 +105,8 @@ export async function getBookmarksHandler (fastify) {
                 properties: {
                   before: { type: ['string'], nullable: true, format: 'date-time' },
                   after: { type: ['string'], nullable: true, format: 'date-time' },
+                  before_id: { type: 'string', nullable: true, format: 'uuid' },
+                  after_id: { type: 'string', nullable: true, format: 'uuid' },
                   top: { type: 'boolean' },
                   bottom: { type: 'boolean' },
                 },
@@ -103,6 +123,8 @@ export async function getBookmarksHandler (fastify) {
       const {
         before,
         after,
+        before_id: beforeId,
+        after_id: afterId,
         per_page: perPage,
         url,
         exact_url: exactUrl,
@@ -124,6 +146,8 @@ export async function getBookmarksHandler (fastify) {
       if (tag) bookmarkParams.tag = tag
       if (before) bookmarkParams.before = before
       if (after) bookmarkParams.after = after
+      if (beforeId) bookmarkParams.beforeId = beforeId
+      if (afterId) bookmarkParams.afterId = afterId
       if (url) {
         try {
           const workingUrl = exactUrl ? url : (await normalizeURL(new URL(url), { cache: fastify.cache, followShorteners: false, logger: request.log })).toString()
@@ -160,14 +184,14 @@ export async function getBookmarksHandler (fastify) {
         pagination: {
           before: nextPage,
           after: prevPage,
+          before_id: bottom ? null : rows.at(-1)?.id ?? null,
+          after_id: top ? null : rows[0]?.id ?? null,
           top,
           bottom,
         },
       }
 
-      reply.status(200)
-
-      return response
+      return reply.code(200).send(response)
     }
   )
 }

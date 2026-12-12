@@ -60,6 +60,9 @@ importers:
       '@fastify/jwt':
         specifier: ^10.2.7
         version: 10.2.7
+      '@fastify/multipart':
+        specifier: ^10.1.10
+        version: 10.1.10
       '@fastify/postgres':
         specifier: ^6.1.2
         version: 6.1.2(pg@8.23.1)
@@ -585,6 +588,9 @@ packages:
   '@fastify/basic-auth@6.3.1':
     resolution: {integrity: sha512-g6rbj93uDVESth5Zo7DWfWEZS9RCbDS9LXMLEk7jPvhWA9xGAxeZ3EVp5rNUV1jO8OFV433Ykcc9pXu68o+13Q==}
 
+  '@fastify/busboy@3.2.7':
+    resolution: {integrity: sha512-IVR+ecpSAJX1VOn0VsDccT8dIqgekrpzxgDrZxdZoz+DCYh3OyYyaBS52zsz+qu6ruPeMrFo2fjZoMvp8SLYnQ==}
+
   '@fastify/circuit-breaker@4.0.4':
     resolution: {integrity: sha512-f83MnbGCDjsuZloLCaZp9dx2+SeuDKojmI9nkxCZvPf3bSSlJhClbrJ3pWBUqybLmueb1TEOtgTCWtep37V49Q==}
 
@@ -626,6 +632,9 @@ packages:
 
   '@fastify/middie@9.3.6':
     resolution: {integrity: sha512-Uvl+1tDXriJsNv3GvC7IDKFVOvNGnsXp+YC6hxKKeMK/00L3NWzmNftI02nHz0xU0VPQlUbESHuGsUNIfn6CVQ==}
+
+  '@fastify/multipart@10.1.10':
+    resolution: {integrity: sha512-/36Q/ZaSXAqbYDwHyR7FlylT3Bx/ScOV5aqVSoHfkKRqdstw5N4zAIoIv6LOuQddmm50jPcvDFuSimZGqVZb4A==}
 
   '@fastify/postgres@6.1.2':
     resolution: {integrity: sha512-LqS8n+h51WfU3KACs2C5kbhzPEGbf/qBFJB9HAdD0GWFIW/6VanCDkL63WHEWmDGbyF3Dt8ipGUG6uKtDgDtyg==}
@@ -4223,6 +4232,8 @@ snapshots:
       '@fastify/error': 4.2.1
       fastify-plugin: 6.0.1
 
+  '@fastify/busboy@3.2.7': {}
+
   '@fastify/circuit-breaker@4.0.4':
     dependencies:
       '@fastify/error': 4.2.1
@@ -4286,6 +4297,14 @@ snapshots:
       find-my-way: 9.10.0
       path-to-regexp: 8.4.2
       reusify: 1.1.0
+
+  '@fastify/multipart@10.1.10':
+    dependencies:
+      '@fastify/busboy': 3.2.7
+      '@fastify/deepmerge': 3.2.4
+      '@fastify/error': 4.3.0
+      fastify-plugin: 6.0.1
+      secure-json-parse: 4.1.1
 
   '@fastify/postgres@6.1.2(pg@8.23.1)':
     dependencies:
