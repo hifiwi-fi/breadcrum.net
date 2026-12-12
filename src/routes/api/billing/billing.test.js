@@ -131,6 +131,58 @@ await suite('billing view model', async () => {
     assert.equal(isSubscriptionActive(stripeView, new Date('2026-01-15T00:00:00.000Z')), true, 'trialing with settled invoice is active')
   })
 
+  await test('Stripe active/trialing subscription allows draft renewal invoice before period end', async () => {
+    const now = new Date('2026-06-01T00:00:00.000Z')
+    const baseParams = {
+      id: 'sub-5',
+      user_id: 'user-5',
+      provider: /** @type {const} */ ('stripe'),
+      status: 'active',
+      plan_code: 'yearly_paid',
+      display_name: null,
+      current_period_start: new Date('2026-01-01T00:00:00.000Z'),
+      current_period_end: new Date('2027-01-01T00:00:00.000Z'),
+      cancel_at: null,
+      cancel_at_period_end: false,
+      trial_end: null,
+      payment_method_brand: 'visa',
+      payment_method_last4: '4242',
+      latest_invoice_status: 'draft',
+      latest_invoice_paid_at: null,
+      latest_invoice_settled: false,
+      created_at: new Date('2026-01-01T00:00:00.000Z'),
+      updated_at: new Date('2026-01-02T00:00:00.000Z'),
+    }
+
+    const activeDraft = new StripeSubscriptionView(baseParams)
+    assert.equal(isSubscriptionActive(activeDraft, now), true, 'active with draft invoice before period end remains active')
+
+    const trialingDraft = new StripeSubscriptionView({
+      ...baseParams,
+      status: 'trialing',
+    })
+    assert.equal(isSubscriptionActive(trialingDraft, now), true, 'trialing with draft invoice before period end remains active')
+
+    const expiredDraft = new StripeSubscriptionView({
+      ...baseParams,
+      current_period_end: new Date('2026-06-01T00:00:00.000Z'),
+    })
+    assert.equal(isSubscriptionActive(expiredDraft, now), false, 'draft invoice does not extend past current_period_end')
+
+    const openUnsettled = new StripeSubscriptionView({
+      ...baseParams,
+      latest_invoice_status: 'open',
+      latest_invoice_settled: false,
+    })
+    assert.equal(isSubscriptionActive(openUnsettled, now), false, 'open unsettled invoice is not active')
+
+    const canceledDraft = new StripeSubscriptionView({
+      ...baseParams,
+      status: 'canceled',
+    })
+    assert.equal(isSubscriptionActive(canceledDraft, now), false, 'canceled subscription with draft invoice is not active')
+  })
+
   await test('getMonthlyWindow returns UTC calendar month boundaries', async () => {
     const now = new Date('2026-02-15T12:34:56.000Z')
     const { windowStart, windowEnd } = getMonthlyWindow(now)

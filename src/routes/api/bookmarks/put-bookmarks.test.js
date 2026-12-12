@@ -121,6 +121,81 @@ await suite('PUT /api/bookmarks/ — quota enforcement', async () => {
       const body = JSON.parse(second.payload)
       assert.ok(body.error, 'Should include error message')
     })
+
+    await t.test('deduplicating or updating an existing bookmark succeeds even at quota', async (t) => {
+      await enableBillingFlags(app, t, { subscriptionsRequired: true, freeBookmarksPerMonth: 1 })
+      const user = await createTestUser(app, t)
+      const url = `https://example.com/dedupe-${Date.now()}`
+
+      const first = await createBookmark(app, user.token, url)
+      assert.strictEqual(first.statusCode, 201, 'First bookmark should be created')
+
+      const dedupe = await createBookmark(app, user.token, url)
+      assert.strictEqual(dedupe.statusCode, 200, 'Re-putting existing URL at quota should return 200 nochange')
+      assert.strictEqual(dedupe.json().status, 'nochange')
+
+      const updateRedirect = await app.inject({
+        method: 'PUT',
+        url: '/api/bookmarks/?update=true',
+        headers: {
+          authorization: `Bearer ${user.token}`,
+          'content-type': 'application/json',
+        },
+        payload: { url, title: 'Updated Title' },
+      })
+      assert.strictEqual(updateRedirect.statusCode, 308, 'Updating existing URL at quota should redirect with 308')
+    })
+
+    await t.test('expired custom grant returns 402 at quota', async (t) => {
+      await enableBillingFlags(app, t, { subscriptionsRequired: true, freeBookmarksPerMonth: 1 })
+      const user = await createTestUser(app, t)
+      await insertCustomSubscription(app, t, {
+        userId: user.userId,
+        displayName: 'Expired Grant',
+        currentPeriodEnd: new Date('2020-01-01T00:00:00.000Z'),
+      })
+
+      const first = await createBookmark(app, user.token, `https://example.com/expired-1-${Date.now()}`)
+      assert.strictEqual(first.statusCode, 201)
+
+      const second = await createBookmark(app, user.token, `https://example.com/expired-2-${Date.now()}`)
+      assert.strictEqual(second.statusCode, 402, 'Expired custom grant should not bypass quota')
+    })
+
+    await t.test('unsettled Stripe invoice returns 402 at quota', async (t) => {
+      await enableBillingFlags(app, t, { subscriptionsRequired: true, freeBookmarksPerMonth: 1 })
+      const user = await createTestUser(app, t)
+
+      const subResult = await app.pg.query(
+        `INSERT INTO subscriptions (user_id, provider)
+         VALUES ($1, 'stripe')
+         RETURNING id`,
+        [user.userId]
+      )
+      await app.pg.query(
+        `INSERT INTO stripe_subscriptions (
+          subscription_id,
+          stripe_subscription_id,
+          status,
+          plan_code,
+          current_period_start,
+          current_period_end,
+          latest_invoice_status,
+          latest_invoice_settled
+        )
+        VALUES ($1, 'sub_unsettled', 'active', 'yearly_paid', now() - interval '1 day', now() + interval '30 days', 'open', false)`,
+        [subResult.rows[0].id]
+      )
+      t.after(async () => {
+        await app.pg.query('DELETE FROM subscriptions WHERE user_id = $1', [user.userId])
+      })
+
+      const first = await createBookmark(app, user.token, `https://example.com/unsettled-1-${Date.now()}`)
+      assert.strictEqual(first.statusCode, 201)
+
+      const second = await createBookmark(app, user.token, `https://example.com/unsettled-2-${Date.now()}`)
+      assert.strictEqual(second.statusCode, 402, 'Unsettled Stripe invoice should not bypass quota')
+    })
   })
 
   await test('subscriptions_required: true — subscribed user bypasses quota', async (t) => {

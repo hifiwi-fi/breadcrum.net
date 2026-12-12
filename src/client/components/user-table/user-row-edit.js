@@ -39,7 +39,7 @@ export function subscriptionPeriodEndToDate (periodEnd) {
  * @property {(formState: SchemaTypeAdminUserUpdateClient) => Promise<void>} [onSave]
  * @property {() => Promise<void>} [onDelete]
  * @property {() => void} [onCancelEdit]
- * @property {string} [apiUrl]
+ * @property {string} apiUrl
  * @property {() => void} [reload]
  */
 
@@ -272,6 +272,7 @@ export const UserRowEdit = ({
   const isCustomSub = u.subscription_provider === 'custom'
   const isStripeSub = u.subscription_provider === 'stripe'
   const hasSub = !!u.subscription_provider
+  const canGrantCustomSub = !hasSub || (isStripeSub && ['canceled', 'incomplete_expired'].includes(u.subscription_status ?? ''))
 
   return html`
     <article class="bc-user-card bc-user-card-edit" role="listitem">
@@ -354,44 +355,11 @@ export const UserRowEdit = ({
             <div class="bc-user-meta-section">
               <div class="bc-user-meta-title">Subscription</div>
               <div class="bc-user-meta-grid">
-                ${!hasSub
+                ${!hasSub && !showGrantForm
                   ? html`
-                    ${showGrantForm
-                      ? html`
-                        <div ref=${subFormRef}>
-                          <label class="bc-user-field">
-                            <span class="bc-user-label">Display name</span>
-                            <input type="text" name="sub_display_name" placeholder="e.g. Friends & Family, Gift" disabled=${subLoading} />
-                          </label>
-                          <label class="bc-user-flag">
-                            <input
-                              type="checkbox"
-                              name="sub_unlimited"
-                              checked=${grantUnlimited}
-                              onChange=${handleGrantUnlimitedChange}
-                              disabled=${subLoading}
-                            />
-                            <span>Unlimited plan (no expiration)</span>
-                          </label>
-                          <label class="bc-user-field">
-                            <span class="bc-user-label">Access through (UTC)</span>
-                            <input type="date" name="sub_period_end" disabled=${subLoading || grantUnlimited} />
-                          </label>
-                          <div class="button-cluster">
-                            <button type="button" disabled=${subLoading} onClick=${handleGrantSubscription}>Grant</button>
-                            <button type="button" disabled=${subLoading} onClick=${handleCloseGrantForm}>Cancel</button>
-                          </div>
-                        </div>
-                      `
-                      : html`
-                        <div class="bc-user-field">
-                          <div class="bc-user-value bc-user-value-empty">No subscription (free plan)</div>
-                        </div>
-                        <div class="button-cluster">
-                          <button type="button" onClick=${handleOpenGrantForm}>Grant subscription</button>
-                        </div>
-                      `
-                    }
+                    <div class="bc-user-field">
+                      <div class="bc-user-value bc-user-value-empty">No subscription (free plan)</div>
+                    </div>
                   `
                   : null
                 }
@@ -429,10 +397,10 @@ export const UserRowEdit = ({
                         <button type="button" disabled=${subLoading} onClick=${handleGrantSubscription}>Update</button>
                         ${removeConfirm
                           ? html`
-                            <button type="button" onClick=${() => setRemoveConfirm(false)}>Cancel</button>
+                            <button type="button" disabled=${subLoading} onClick=${() => setRemoveConfirm(false)}>Cancel</button>
                             <button type="button" disabled=${subLoading} onClick=${handleRemoveSubscription}>Confirm remove</button>
                           `
-                          : html`<button type="button" onClick=${() => setRemoveConfirm(true)}>Remove subscription</button>`
+                          : html`<button type="button" disabled=${subLoading} onClick=${() => setRemoveConfirm(true)}>Remove subscription</button>`
                         }
                       </div>
                     </div>
@@ -461,6 +429,41 @@ export const UserRowEdit = ({
                       <button type="button" disabled=${subLoading} onClick=${handleSyncStripe}>Sync from Stripe</button>
                     </div>
                   `
+                  : null
+                }
+                ${canGrantCustomSub
+                  ? showGrantForm
+                    ? html`
+                      <div ref=${subFormRef}>
+                        <label class="bc-user-field">
+                          <span class="bc-user-label">Display name</span>
+                          <input type="text" name="sub_display_name" placeholder="e.g. Friends & Family, Gift" disabled=${subLoading} />
+                        </label>
+                        <label class="bc-user-flag">
+                          <input
+                            type="checkbox"
+                            name="sub_unlimited"
+                            checked=${grantUnlimited}
+                            onChange=${handleGrantUnlimitedChange}
+                            disabled=${subLoading}
+                          />
+                          <span>Unlimited plan (no expiration)</span>
+                        </label>
+                        <label class="bc-user-field">
+                          <span class="bc-user-label">Access through (UTC)</span>
+                          <input type="date" name="sub_period_end" disabled=${subLoading || grantUnlimited} />
+                        </label>
+                        <div class="button-cluster">
+                          <button type="button" disabled=${subLoading} onClick=${handleGrantSubscription}>Grant</button>
+                          <button type="button" disabled=${subLoading} onClick=${handleCloseGrantForm}>Cancel</button>
+                        </div>
+                      </div>
+                    `
+                    : html`
+                      <div class="button-cluster">
+                        <button type="button" onClick=${handleOpenGrantForm}>Grant subscription</button>
+                      </div>
+                    `
                   : null
                 }
                 ${!hasSub && u.stripe_customer_id

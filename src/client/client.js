@@ -4,12 +4,15 @@
 
 import { html } from 'htm/preact'
 // import { useUser } from '#hooks/useUser.js'
+import { useFlags } from '#hooks/useFlags.js'
 import { Badge } from '#components/badge/badge.js'
 import { mountPage } from '#client/lib/mount-page.js'
 
 /** @type {FunctionComponent} */
 export const Page = () => {
   // const { user } = useUser()
+  const { flags } = useFlags()
+  const billingEnabled = Boolean(flags?.['billing_enabled'])
 
   // useEffect(() => {
   //   if (user) window.location.replace('/bookmarks')
@@ -17,7 +20,10 @@ export const Page = () => {
 
   return html`
     <div class="bc-marketing">
-      <${Badge}><a href="/docs/subscriptions/">Subscribe now!</a><//>
+      ${billingEnabled
+        ? html`<${Badge}><a href="/docs/subscriptions/">Subscribe now!</a><//>`
+        : html`<${Badge}><a href="/register">Early Access</a><//>`
+      }
       <div class="bc-marketing-hero">
         <div class="bc-marketing-hero-icon">
           <img src="/static/bread.png" alt="Breadcrum logo" />
@@ -58,7 +64,10 @@ export const Page = () => {
             Upgrade for unlimited bookmarking and uninterrupted saving when your workflow scales up.
           </p>
           <p>
-            Subscribe in minutes, then manage billing anytime from <a href="/account/">account settings</a>.
+            ${billingEnabled
+              ? html`Subscribe in minutes, then manage billing anytime from <a href="/account/">account settings</a>.`
+              : html`Paid subscriptions are coming soon. See <a href="/docs/subscriptions/">subscriptions and pricing</a> for details.`
+            }
           </p>
         </section>
       </div>

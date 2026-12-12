@@ -128,6 +128,23 @@ await suite('GET /api/billing', async () => {
   await test('usage and quota', async (t) => {
     const app = await build(t, STRIPE_TEST_ENV)
 
+    await t.test('unsubscribed user has null bookmarks_limit when subscriptions_required is false', async (t) => {
+      await enableBillingFlags(app, t, { subscriptionsRequired: false, freeBookmarksPerMonth: 5 })
+      const user = await createTestUser(app, t)
+
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/billing/',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 200)
+      const body = JSON.parse(res.payload)
+
+      assert.strictEqual(body.active, false)
+      assert.strictEqual(body.usage.bookmarks_limit, null, 'Limit should be null when subscriptions are not required')
+    })
+
     await t.test('usage reflects free tier limit when subscriptions_required is enabled', async (t) => {
       await enableBillingFlags(app, t, { subscriptionsRequired: true, freeBookmarksPerMonth: 5 })
       const user = await createTestUser(app, t)

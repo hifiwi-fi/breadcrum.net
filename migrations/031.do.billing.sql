@@ -13,7 +13,9 @@ create table subscriptions (
       references users(id)
       on delete cascade,
   constraint subscriptions_user_unique
-    unique (user_id)
+    unique (user_id),
+  constraint subscriptions_id_provider_unique
+    unique (id, provider)
 );
 
 comment on table subscriptions is 'Provider-generic subscription supertype. One row per user.';
@@ -55,6 +57,7 @@ create type subscription_plan_code as enum ('yearly_paid');
 create table stripe_subscriptions (
   id uuid primary key default gen_random_uuid(),
   subscription_id uuid not null,
+  provider subscription_provider not null default 'stripe' check (provider = 'stripe'),
   stripe_subscription_id text not null,
   status text not null,
   plan_code subscription_plan_code,
@@ -72,8 +75,8 @@ create table stripe_subscriptions (
   created_at timestamptz not null default now(),
   updated_at timestamptz,
   constraint fk_stripe_subscriptions_subscription
-    foreign key (subscription_id)
-      references subscriptions(id)
+    foreign key (subscription_id, provider)
+      references subscriptions(id, provider)
       on delete cascade,
   constraint stripe_subscriptions_subscription_unique
     unique (subscription_id),
@@ -107,16 +110,17 @@ create trigger set_timestamp_stripe_subscriptions
 create table custom_subscriptions (
   id uuid primary key default gen_random_uuid(),
   subscription_id uuid not null,
-  status text not null,
+  provider subscription_provider not null default 'custom' check (provider = 'custom'),
+  status text not null check (status in ('active', 'canceled')),
   plan_code subscription_plan_code,
-  display_name text not null,
+  display_name text not null check (char_length(trim(display_name)) > 0),
   current_period_start timestamptz,
   current_period_end timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz,
   constraint fk_custom_subscriptions_subscription
-    foreign key (subscription_id)
-      references subscriptions(id)
+    foreign key (subscription_id, provider)
+      references subscriptions(id, provider)
       on delete cascade,
   constraint custom_subscriptions_subscription_unique
     unique (subscription_id)
@@ -137,6 +141,6 @@ create trigger set_timestamp_custom_subscriptions
 
 -- Index for efficient monthly bookmark quota queries.
 -- The free tier bookmark quota limit is controlled by the `free_bookmarks_per_month` feature flag,
--- not stored in the schema. See packages/web/plugins/flags/frontend-flags.js.
+-- not stored in the schema. See src/plugins/api/flags/frontend-flags.js.
 create index idx_bookmarks_owner_created_at on bookmarks(owner_id, created_at);
 comment on index idx_bookmarks_owner_created_at is 'Index for efficient monthly bookmark quota queries. Quota limit is set via the free_bookmarks_per_month feature flag.';

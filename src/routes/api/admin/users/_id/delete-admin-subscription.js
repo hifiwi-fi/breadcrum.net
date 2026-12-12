@@ -27,9 +27,18 @@ export async function deleteAdminCustomSubscription (fastify, _opts) {
           },
           required: ['id'],
         },
+        response: {
+          200: {
+            type: 'object',
+            required: ['status'],
+            properties: {
+              status: { type: 'string', enum: ['deleted'] },
+            },
+          },
+        },
       },
     },
-    async function deleteAdminCustomSubscriptionHandler (request, _reply) {
+    async function deleteAdminCustomSubscriptionHandler (request, reply) {
       const { id: targetUserId } = request.params
 
       await deleteCustomSubscription({
@@ -37,9 +46,9 @@ export async function deleteAdminCustomSubscription (fastify, _opts) {
         userId: targetUserId,
       })
 
-      return {
+      return reply.code(200).send({
         status: 'deleted',
-      }
+      })
     }
   )
 }

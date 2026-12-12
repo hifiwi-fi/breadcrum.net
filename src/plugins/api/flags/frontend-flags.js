@@ -40,7 +40,8 @@ export const defaultFrontendFlags = /** @type {const} */ {
     description: 'Enforce paid subscriptions or free tier quotas',
   },
   free_bookmarks_per_month: {
-    type: 'number',
+    type: 'integer',
+    minimum: 0,
     default: 10,
     description: 'Monthly bookmark quota for free tier users',
   },

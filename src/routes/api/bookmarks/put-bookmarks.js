@@ -168,7 +168,7 @@ export async function putBookmarks (fastify, _opts) {
         })
 
         if (subscriptions_required) {
-          await client.query(SQL`select pg_advisory_xact_lock(1, hashtext(${userId}))`)
+          await client.query(SQL`select pg_advisory_xact_lock(2, hashtext(${userId}))`)
         }
 
         const maybeResult = await getBookmark({
