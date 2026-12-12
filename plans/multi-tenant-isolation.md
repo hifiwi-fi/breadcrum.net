@@ -2,14 +2,19 @@
 
 Tracking issue: [hifiwi-fi/breadcrum.net#960](https://github.com/hifiwi-fi/breadcrum.net/issues/960)
 
-## Status
+## Phase 1 PR Stack
 
-Breadcrum currently enforces multi-tenant isolation strictly at the application layer across a shared PostgreSQL 17 schema and a single `DATABASE_URL` connection pool.
+1. [JWT token ownership (#965)](https://github.com/hifiwi-fi/breadcrum.net/pull/965) scopes token verification and last-seen updates to the owning user.
+   The runtime integration test verifies that a token stops authenticating when its database row no longer belongs to that user.
+
+## Baseline
+
+Before Phase 1, Breadcrum enforces multi-tenant isolation strictly at the application layer across a shared PostgreSQL 17 schema and a single `DATABASE_URL` connection pool.
 Existing API routes, queries, and workers are disciplined about passing `owner_id`, but PostgreSQL itself provides no structural enforcement against cross-tenant reads, cross-tenant writes, or cross-tenant foreign-key references.
 
 This plan outlines a phased adoption of native PostgreSQL isolation features—composite tenant foreign keys, least-privilege roles, Row-Level Security (RLS), and tenant-scoped indexes—while remaining compatible with PgBouncer transaction pooling, `pipeline: true`, `pg-boss`, Fly release migrations, and eventual user-to-user resource sharing.
 
-## Current Isolation Assessment
+## Pre-Phase-1 Isolation Assessment
 
 ### Strengths
 
@@ -92,7 +97,7 @@ This phase carries minimal operational risk and works immediately under the exis
 4. Update `prune_tags()` to scope deletion to `OLD.tag_id` and `OLD.owner_id` instead of scanning all tenants.
 5. Enable the standard `btree_gin` extension and update full-text search indexes on `bookmarks`, `archives`, and `episodes` to `USING gin (owner_id, tsv)`.
 6. Add tenant-leading composite pagination indexes such as `bookmarks (owner_id, created_at desc)`.
-7. Add `AND owner_id = ${decodedToken['id']}` to the `auth_tokens` lookup in `src/plugins/api/jwt.js`.
+7. Scope the `auth_tokens` lookup and last-seen update in `src/plugins/api/jwt.js` to both the token ID and its owner.
 
 ### Phase 2: Role Separation and Resource Guardrails
 
