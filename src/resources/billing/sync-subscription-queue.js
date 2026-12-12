@@ -1,6 +1,5 @@
 /**
- * @import { PgBoss, SendOptions } from 'pg-boss'
- * @import { Queue } from 'pg-boss'
+ * @import { PgBoss, Queue, SendOptions } from 'pg-boss'
  */
 
 import { defaultQueueOptions } from '../pgboss/default-job-options.js'

@@ -1,5 +1,8 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
+/**
+ * @import { Stripe } from 'stripe'
+ */
 import { build } from '../../../test/helper.js'
 import {
   createTestUser,
@@ -7,6 +10,16 @@ import {
   disableBillingFlag,
   insertStripeCustomer,
 } from './billing-test-utils.js'
+
+/**
+ * @template T
+ * @param {T[]} items
+ */
+async function * asyncIterable (items) {
+  for (const item of items) {
+    yield item
+  }
+}
 
 const STRIPE_TEST_ENV = {
   STRIPE_SECRET_KEY: process.env['STRIPE_SECRET_KEY'] ?? 'sk_test_fakekeyfortesting00000000000',
@@ -25,6 +38,7 @@ await suite('POST /api/billing/sync', async () => {
     await t.test('returns 404 when billing_enabled flag is false', async (t) => {
       await disableBillingFlag(app)
       const user = await createTestUser(app, t)
+      await insertStripeCustomer(app, t, { userId: user.userId })
 
       const res = await app.inject({
         method: 'POST',
@@ -69,6 +83,35 @@ await suite('POST /api/billing/sync', async () => {
       })
 
       assert.strictEqual(res.statusCode, 404, 'Should return 404 when no Stripe customer found')
+    })
+
+    await t.test('allows disabled user to sync their Stripe subscription', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+      await app.pg.query('UPDATE users SET disabled = true WHERE id = $1', [user.userId])
+      await insertStripeCustomer(app, t, { userId: user.userId, stripeCustomerId: 'cus_disabled_sync' })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const listSubscriptions = t.mock.fn(() => asyncIterable([]))
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        subscriptions: {
+          list: listSubscriptions,
+        },
+      }))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/billing/sync',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 200, 'Disabled user should be allowed to sync')
+      assert.deepStrictEqual(res.json(), { synced: true })
+      assert.strictEqual(listSubscriptions.mock.callCount(), 1)
     })
   })
 

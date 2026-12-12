@@ -11,7 +11,7 @@ export { billingEnvSchema } from './billing.env-schema.js'
  */
 
 /**
- * Billing provider client for the worker process.
+ * Billing provider client for API and worker processes.
  * Initializes Stripe when STRIPE_SECRET_KEY is configured.
  */
 export default fp(async function (fastify, _) {
@@ -19,7 +19,7 @@ export default fp(async function (fastify, _) {
   const billing = {
     provider: 'stripe',
     stripe: fastify.config.STRIPE_SECRET_KEY
-      ? new Stripe(fastify.config.STRIPE_SECRET_KEY)
+      ? new Stripe(fastify.config.STRIPE_SECRET_KEY, { timeout: 15_000, maxNetworkRetries: 1 })
       : null,
   }
 

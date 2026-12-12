@@ -777,10 +777,6 @@ Zed debug configurations launch `node_modules/fastify-cli/cli.js`, use `runtimeA
 Keep native pnpm patches enabled in frozen installs and production dependency installs.
 Do not introduce workspace `pnpm deploy`, package filters, or separate per-role images.
 
-## pnpm workspace catalog
-
-If a package is used in more than one workspace, it should be moved to the `catalog:` in `pnpm-workspace.yaml` and referenced as `"catalog:"` in the consuming workspace `package.json` files. This keeps versions in sync across the monorepo.
-
 ## Lockfile
 
 After modifying any `package.json` or `pnpm-workspace.yaml` dependencies, run `pnpm install` to update the lockfile.

@@ -30,6 +30,7 @@ export async function getBillingSubscription (fastify, _opts) {
     },
     async function getBillingSubscriptionHandler (request, reply) {
       const {
+        subscriptions_required: subscriptionsRequired,
         free_bookmarks_per_month: freeBookmarksPerMonth,
       } = await fastify.getFlags({
         frontend: true,
@@ -67,7 +68,7 @@ export async function getBillingSubscription (fastify, _opts) {
         },
         usage: {
           bookmarks_this_month: usage.count,
-          bookmarks_limit: active ? null : usage.limit,
+          bookmarks_limit: active || !subscriptionsRequired ? null : usage.limit,
           window_start: usage.window_start,
           window_end: usage.window_end,
         },

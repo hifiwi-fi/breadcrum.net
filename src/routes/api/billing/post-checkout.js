@@ -25,10 +25,6 @@ export async function postBillingCheckout (fastify, _opts) {
         tags: ['billing'],
         response: {
           201: schemaBillingSession,
-          409: {
-            type: 'object',
-            properties: { message: { type: 'string' } },
-          },
         },
       },
     },
@@ -53,7 +49,26 @@ export async function postBillingCheckout (fastify, _opts) {
       }
 
       const userId = request.user.id
-      return withUserBillingLock({
+
+      const precheckSubscription = await getLatestSubscription({
+        pg: fastify.pg,
+        userId,
+      })
+      const precheckConflict = getSubscriptionCheckoutConflict(precheckSubscription)
+      if (precheckConflict) {
+        return reply.conflict(precheckConflict)
+      }
+
+      const prices = await stripe.prices.list({
+        lookup_keys: [lookupKey],
+        limit: 1,
+      })
+      const price = prices.data[0]
+      if (!price) {
+        return reply.internalServerError('Price not found for lookup key.')
+      }
+
+      const result = await withUserBillingLock({
         pg: fastify.pg,
         userId,
         operation: async client => {
@@ -61,31 +76,16 @@ export async function postBillingCheckout (fastify, _opts) {
             pg: client,
             userId,
           })
-
-          if (existingSubscription?.provider === 'custom' && isSubscriptionActive(existingSubscription)) {
-            return reply.conflict('An active custom subscription already grants access.')
-          }
-          if (
-            existingSubscription?.provider === 'stripe' &&
-            existingSubscription.status &&
-            !['canceled', 'incomplete_expired'].includes(existingSubscription.status)
-          ) {
-            return reply.conflict('A Stripe subscription already exists; use the billing portal to manage it.')
-          }
-
-          const prices = await stripe.prices.list({
-            lookup_keys: [lookupKey],
-            limit: 1,
-          })
-          const price = prices.data[0]
-          if (!price) {
-            return reply.internalServerError('Price not found for lookup key.')
+          const existingConflict = getSubscriptionCheckoutConflict(existingSubscription)
+          if (existingConflict) {
+            return /** @type {const} */ ({ kind: 'conflict', message: existingConflict })
           }
 
           let customerId = await getStripeCustomerId({
             pg: client,
             userId,
           })
+          const hadExistingCustomer = Boolean(customerId)
 
           if (!customerId) {
             const profile = await getUserBillingProfile({
@@ -94,7 +94,7 @@ export async function postBillingCheckout (fastify, _opts) {
             })
 
             if (!profile) {
-              return reply.notFound('User not found')
+              return /** @type {const} */ ({ kind: 'notFound', message: 'User not found' })
             }
 
             const customer = await stripe.customers.create({
@@ -104,23 +104,42 @@ export async function postBillingCheckout (fastify, _opts) {
                 user_id: userId,
               },
             }, {
-              idempotencyKey: userId,
+              idempotencyKey: `create-customer:${userId}`,
             })
 
+            // Persist outside the lock transaction so a later Stripe failure does not roll back the customer mapping.
             customerId = await upsertStripeCustomer({
-              pg: client,
+              pg: fastify.pg,
               userId,
               stripeCustomerId: customer.id,
             })
           }
 
+          if (hadExistingCustomer) {
+            for await (const sub of stripe.subscriptions.list({
+              customer: customerId,
+              status: 'all',
+            })) {
+              const hasMatchingPlan = sub.items.data.some(item => item.price.lookup_key === lookupKey)
+              if (!['canceled', 'incomplete_expired'].includes(sub.status) && hasMatchingPlan) {
+                return /** @type {const} */ ({ kind: 'conflict', message: 'A Stripe subscription already exists; use the billing portal to manage it.' })
+              }
+            }
+          }
+
           const openSessions = await stripe.checkout.sessions.list({
             customer: customerId,
             status: 'open',
-            limit: 1,
+            limit: 100,
           })
-          if (openSessions.data.length > 0) {
-            return reply.conflict('A checkout session is already open for this customer.')
+          for (const openSession of openSessions.data) {
+            try {
+              await stripe.checkout.sessions.expire(openSession.id)
+            } catch (err) {
+              if (!isIgnorableCheckoutExpireError(err)) {
+                throw err
+              }
+            }
           }
 
           const baseUrl = `${fastify.config.TRANSPORT}://${fastify.config.HOST}`
@@ -148,14 +167,63 @@ export async function postBillingCheckout (fastify, _opts) {
           })
 
           if (!session.url) {
-            return reply.internalServerError('Checkout session missing URL.')
+            return /** @type {const} */ ({ kind: 'internalError', message: 'Checkout session missing URL.' })
           }
 
-          return reply.code(201).send({
-            url: session.url,
-          })
+          return /** @type {const} */ ({ kind: 'ok', url: session.url })
         },
+      })
+
+      if (result.kind === 'conflict') {
+        return reply.conflict(result.message)
+      }
+      if (result.kind === 'notFound') {
+        return reply.notFound(result.message)
+      }
+      if (result.kind === 'internalError') {
+        return reply.internalServerError(result.message)
+      }
+
+      return reply.code(201).send({
+        url: result.url,
       })
     }
   )
+}
+
+/**
+ * @param {Awaited<ReturnType<typeof getLatestSubscription>>} existingSubscription
+ * @returns {string | null}
+ */
+function getSubscriptionCheckoutConflict (existingSubscription) {
+  if (existingSubscription?.provider === 'custom' && isSubscriptionActive(existingSubscription)) {
+    return 'An active custom subscription already grants access.'
+  }
+  if (
+    existingSubscription?.provider === 'stripe' &&
+    existingSubscription.status &&
+    !['canceled', 'incomplete_expired'].includes(existingSubscription.status)
+  ) {
+    return 'A Stripe subscription already exists; use the billing portal to manage it.'
+  }
+  return null
+}
+
+/**
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isIgnorableCheckoutExpireError (err) {
+  if (!err || typeof err !== 'object') return false
+
+  const stripeErr = /** @type {{ type?: unknown, code?: unknown, message?: unknown, raw?: { code?: unknown, message?: unknown } }} */ (err)
+  if (stripeErr.type !== 'StripeInvalidRequestError') return false
+
+  const code = stripeErr.code ?? stripeErr.raw?.code
+  if (code === 'resource_missing') return true
+
+  const message = typeof stripeErr.message === 'string'
+    ? stripeErr.message
+    : (typeof stripeErr.raw?.message === 'string' ? stripeErr.raw.message : '')
+  return /already expired|not in an open state|cannot expire/i.test(message)
 }

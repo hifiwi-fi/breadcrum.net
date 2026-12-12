@@ -1,5 +1,8 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
+/**
+ * @import { Stripe } from 'stripe'
+ */
 import { build } from '../../../../../test/helper.js'
 import { createTestUser, insertStripeCustomer } from '../../../billing/billing-test-utils.js'
 
@@ -88,7 +91,7 @@ await suite('DELETE /api/admin/users/:id', async () => {
       const target = await createTestUser(app, t)
 
       // Insert a Stripe customer mapping — causes Stripe API calls during deletion
-      await insertStripeCustomer(app, t, { userId: target.userId, stripeCustomerId: 'cus_fakeid' })
+      await insertStripeCustomer(app, t, { userId: target.userId })
 
       const res = await app.inject({
         method: 'DELETE',
@@ -105,6 +108,114 @@ await suite('DELETE /api/admin/users/:id', async () => {
       // User should still exist (deletion was blocked)
       const userRow = await app.pg.query('SELECT id FROM users WHERE id = $1', [target.userId])
       assert.strictEqual(userRow.rows.length, 1, 'User should NOT be deleted when Stripe call fails')
+    })
+  })
+
+  await test('Stripe cleanup: mocked Stripe behaviors', async (t) => {
+    const app = await build(t, STRIPE_TEST_ENV)
+
+    await t.test('cancels active subscriptions across paginated results, skips terminal statuses, and deletes customer', async (t) => {
+      const admin = await createTestUser(app, t, { admin: true })
+      const target = await createTestUser(app, t)
+      await insertStripeCustomer(app, t, { userId: target.userId, stripeCustomerId: 'cus_paginated' })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const list = t.mock.fn(async (/** @type {{ starting_after?: string }} */ params) => {
+        if (!params.starting_after) {
+          return {
+            has_more: true,
+            data: [
+              { id: 'sub_active_1', status: 'active' },
+              { id: 'sub_canceled_1', status: 'canceled' },
+              { id: 'sub_incomplete_expired_1', status: 'incomplete_expired' },
+            ],
+          }
+        }
+        return {
+          has_more: false,
+          data: [
+            { id: 'sub_trialing_2', status: 'trialing' },
+          ],
+        }
+      })
+      const cancel = t.mock.fn(async (/** @type {string} */ _id) => ({}))
+      const del = t.mock.fn(async (/** @type {string} */ _id) => ({ deleted: true }))
+
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        subscriptions: { list, cancel },
+        customers: { del },
+      }))
+
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/api/admin/users/${target.userId}`,
+        headers: { authorization: `Bearer ${admin.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 200)
+      assert.deepStrictEqual(res.json(), { status: 'ok' })
+      assert.strictEqual(list.mock.callCount(), 2)
+      assert.strictEqual(list.mock.calls[1]?.arguments[0]?.starting_after, 'sub_incomplete_expired_1')
+      assert.strictEqual(cancel.mock.callCount(), 2)
+      assert.deepStrictEqual(
+        cancel.mock.calls.map(call => call.arguments[0]),
+        ['sub_active_1', 'sub_trialing_2']
+      )
+      assert.strictEqual(del.mock.callCount(), 1)
+      assert.deepStrictEqual(del.mock.calls[0]?.arguments, ['cus_paginated'])
+
+      const userRow = await app.pg.query('SELECT id FROM users WHERE id = $1', [target.userId])
+      assert.strictEqual(userRow.rows.length, 0)
+    })
+
+    await t.test('continues deletion when Stripe returns resource_missing', async (t) => {
+      const admin = await createTestUser(app, t, { admin: true })
+      const target = await createTestUser(app, t)
+      await insertStripeCustomer(app, t, { userId: target.userId, stripeCustomerId: 'cus_missing' })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const resourceMissing = () => Object.assign(new Error('No such resource'), {
+        type: 'StripeInvalidRequestError',
+        code: 'resource_missing',
+      })
+
+      const list = t.mock.fn(async () => ({
+        has_more: false,
+        data: [{ id: 'sub_gone', status: 'active' }],
+      }))
+      const cancel = t.mock.fn(async () => {
+        throw resourceMissing()
+      })
+      const del = t.mock.fn(async () => {
+        throw resourceMissing()
+      })
+
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        subscriptions: { list, cancel },
+        customers: { del },
+      }))
+
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/api/admin/users/${target.userId}`,
+        headers: { authorization: `Bearer ${admin.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 200)
+      assert.deepStrictEqual(res.json(), { status: 'ok' })
+      assert.strictEqual(cancel.mock.callCount(), 1)
+      assert.strictEqual(del.mock.callCount(), 1)
+
+      const userRow = await app.pg.query('SELECT id FROM users WHERE id = $1', [target.userId])
+      assert.strictEqual(userRow.rows.length, 0)
     })
   })
 })

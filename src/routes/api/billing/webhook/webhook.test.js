@@ -109,6 +109,7 @@ await suite('POST /api/billing/webhook', async () => {
 
     await t.test('returns 200 with received:true for valid event with customer ID', async (t) => {
       await enableBillingFlags(app, t)
+      const sendMock = t.mock.method(app.pgboss.queues.syncSubscriptionQ, 'send', async () => 'job-1')
 
       const payload = buildStripeEventPayload('customer.subscription.updated', { customer: 'cus_test123' })
       const signature = signWebhookPayload(/** @type {any} */ (app), payload)
@@ -126,10 +127,13 @@ await suite('POST /api/billing/webhook', async () => {
       assert.strictEqual(res.statusCode, 200, 'Should return 200 for valid signed event')
       const body = JSON.parse(res.payload)
       assert.strictEqual(body.received, true, 'Should return received:true')
+      assert.strictEqual(sendMock.mock.callCount(), 1, 'Should enqueue sync job for allowed event')
+      assert.deepStrictEqual(sendMock.mock.calls[0]?.arguments, [{ data: { customerId: 'cus_test123' } }])
     })
 
     await t.test('returns 200 with received:true for valid event without customer ID', async (t) => {
       await enableBillingFlags(app, t)
+      const sendMock = t.mock.method(app.pgboss.queues.syncSubscriptionQ, 'send', async () => 'job-2')
 
       // Event with no customer field — should still return 200 (no queue send, but not an error)
       const payload = buildStripeEventPayload('customer.subscription.updated', {})
@@ -148,10 +152,12 @@ await suite('POST /api/billing/webhook', async () => {
       assert.strictEqual(res.statusCode, 200, 'Should return 200 even when customer ID is missing')
       const body = JSON.parse(res.payload)
       assert.strictEqual(body.received, true, 'Should return received:true')
+      assert.strictEqual(sendMock.mock.callCount(), 0, 'Should not enqueue sync job when customer ID is missing')
     })
 
     await t.test('returns 200 with received:true for unrecognized event type', async (t) => {
       await enableBillingFlags(app, t)
+      const sendMock = t.mock.method(app.pgboss.queues.syncSubscriptionQ, 'send', async () => 'job-3')
 
       // An event type not in allowedEvents — handler still returns 200 without enqueuing
       const payload = buildStripeEventPayload('charge.succeeded', { customer: 'cus_test123' })
@@ -170,10 +176,12 @@ await suite('POST /api/billing/webhook', async () => {
       assert.strictEqual(res.statusCode, 200, 'Should return 200 for unrecognized event types')
       const body = JSON.parse(res.payload)
       assert.strictEqual(body.received, true, 'Should return received:true')
+      assert.strictEqual(sendMock.mock.callCount(), 0, 'Should not enqueue sync job for disallowed event')
     })
 
     await t.test('returns 200 for checkout.session.completed with customer ID', async (t) => {
       await enableBillingFlags(app, t)
+      const sendMock = t.mock.method(app.pgboss.queues.syncSubscriptionQ, 'send', async () => 'job-4')
 
       const payload = buildStripeEventPayload('checkout.session.completed', {
         customer: 'cus_test456',
@@ -194,6 +202,8 @@ await suite('POST /api/billing/webhook', async () => {
       assert.strictEqual(res.statusCode, 200, 'Should return 200 for checkout.session.completed')
       const body = JSON.parse(res.payload)
       assert.strictEqual(body.received, true, 'Should return received:true')
+      assert.strictEqual(sendMock.mock.callCount(), 1, 'Should enqueue sync job for checkout.session.completed')
+      assert.deepStrictEqual(sendMock.mock.calls[0]?.arguments, [{ data: { customerId: 'cus_test456' } }])
     })
   })
 })

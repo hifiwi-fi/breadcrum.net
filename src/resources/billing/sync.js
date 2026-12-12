@@ -1,14 +1,17 @@
 /**
+ * @import { FastifyBaseLogger, FastifyInstance } from 'fastify'
  * @import { Stripe as StripeType } from 'stripe'
- * @import { FastifyInstance } from 'fastify'
  */
 
-import SQL from '@nearform/sql'
 import {
   getUserIdByStripeCustomerId,
   syncStripeSubscriptionToDb,
   cancelStaleStripeSubscription,
 } from './billing-queries.js'
+import {
+  acquireCustomerBillingLock,
+  acquireUserBillingLock,
+} from './with-user-billing-lock.js'
 
 /**
  * @typedef {object} SyncParams
@@ -16,6 +19,7 @@ import {
  * @property {FastifyInstance['pg']} pg
  * @property {string} customerId
  * @property {string} lookupKey
+ * @property {FastifyBaseLogger | undefined} [log]
  */
 
 /**
@@ -33,10 +37,41 @@ import {
  * @param {SyncParams} params
  * @returns {Promise<void>}
  */
-export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKey }) {
+export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKey, log }) {
+  const initialUserId = await getUserIdByStripeCustomerId({
+    pg,
+    stripeCustomerId: customerId,
+  })
+
+  if (!initialUserId) {
+    return
+  }
+
+  /** @type {StripeType.Subscription | null} */
+  let subscription = null
+  let bestRank = Infinity
+
+  for await (const candidate of stripe.subscriptions.list({
+    customer: customerId,
+    status: 'all',
+    expand: ['data.latest_invoice', 'data.default_payment_method'],
+  })) {
+    if (
+      ['canceled', 'incomplete_expired'].includes(candidate.status) ||
+      !candidate.items.data.some(item => item.price.lookup_key === lookupKey)
+    ) {
+      continue
+    }
+
+    const rank = getSubscriptionRank(candidate)
+    if (rank < bestRank) {
+      subscription = candidate
+      bestRank = rank
+    }
+  }
+
   await pg.transact(async client => {
-    // Hold the customer lock across the Stripe read and database write so every sync entry point is ordered.
-    await client.query(SQL`select pg_advisory_xact_lock(hashtextextended(${customerId}, 0))`)
+    await acquireCustomerBillingLock(client, customerId)
 
     const userId = await getUserIdByStripeCustomerId({
       pg: client,
@@ -47,19 +82,7 @@ export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKe
       return
     }
 
-    await client.query(SQL`select pg_advisory_xact_lock(1, hashtext(${userId}))`)
-
-    const subscriptions = await stripe.subscriptions.list({
-      customer: customerId,
-      status: 'all',
-      limit: 100,
-      expand: ['data.default_payment_method', 'data.latest_invoice'],
-    })
-
-    const subscription = subscriptions.data.find(candidate =>
-      !['canceled', 'incomplete_expired'].includes(candidate.status) &&
-      candidate.items.data.some(item => item.price.lookup_key === lookupKey)
-    )
+    await acquireUserBillingLock(client, userId)
 
     if (!subscription) {
       await cancelStaleStripeSubscription({ pg: client, userId })
@@ -92,7 +115,7 @@ export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKe
       paymentMethodLast4 = pm.card.last4 ?? null
     }
 
-    await syncStripeSubscriptionToDb({
+    const synced = await syncStripeSubscriptionToDb({
       pg: client,
       data: {
         userId,
@@ -112,7 +135,40 @@ export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKe
         latestInvoiceSettled,
       },
     })
+
+    if (!synced) {
+      log?.warn(
+        { customerId, userId, stripeSubscriptionId: subscription.id },
+        'Skipped writing live Stripe subscription because an active custom grant exists'
+      )
+    }
   })
+}
+
+/**
+ * Ranks non-terminal Stripe subscriptions deterministically:
+ * 0: active/trialing with paid latest_invoice
+ * 1: active/trialing
+ * 2: past_due
+ * 3: unpaid/paused
+ * 4: incomplete
+ * 5: any other non-terminal status
+ *
+ * @param {StripeType.Subscription} candidate
+ * @returns {number}
+ */
+function getSubscriptionRank (candidate) {
+  const latestInvoiceStatus = candidate.latest_invoice && typeof candidate.latest_invoice === 'object'
+    ? candidate.latest_invoice.status
+    : null
+
+  if (candidate.status === 'active' || candidate.status === 'trialing') {
+    return latestInvoiceStatus === 'paid' ? 0 : 1
+  }
+  if (candidate.status === 'past_due') return 2
+  if (candidate.status === 'unpaid' || candidate.status === 'paused') return 3
+  if (candidate.status === 'incomplete') return 4
+  return 5
 }
 
 /**

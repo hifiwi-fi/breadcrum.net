@@ -28,6 +28,15 @@ export async function postAdminBillingSync (fastify, _opts) {
           },
           required: ['id'],
         },
+        response: {
+          200: {
+            type: 'object',
+            required: ['status'],
+            properties: {
+              status: { type: 'string', enum: ['synced'] },
+            },
+          },
+        },
       },
     },
     async function postAdminBillingSyncHandler (request, reply) {
@@ -54,7 +63,9 @@ export async function postAdminBillingSync (fastify, _opts) {
         lookupKey: fastify.config.STRIPE_PRICE_LOOKUP_KEY,
       })
 
-      return { status: 'synced' }
+      return reply.code(200).send({
+        status: 'synced',
+      })
     }
   )
 }

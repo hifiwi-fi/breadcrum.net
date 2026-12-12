@@ -1,12 +1,26 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
+/**
+ * @import { Stripe } from 'stripe'
+ */
 import { build } from '../../../test/helper.js'
 import {
   createTestUser,
   enableBillingFlags,
   disableBillingFlag,
   insertCustomSubscription,
+  insertStripeCustomer,
 } from './billing-test-utils.js'
+
+/**
+ * @template T
+ * @param {T[]} items
+ */
+async function * asyncIterable (items) {
+  for (const item of items) {
+    yield item
+  }
+}
 
 const STRIPE_TEST_ENV = {
   STRIPE_SECRET_KEY: process.env['STRIPE_SECRET_KEY'] ?? 'sk_test_fakekeyfortesting00000000000',
@@ -57,6 +71,20 @@ await suite('POST /api/billing/checkout', async () => {
 
       assert.strictEqual(res.statusCode, 401, 'Should reject invalid token')
     })
+
+    await t.test('returns 401 for disabled user', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+      await app.pg.query('UPDATE users SET disabled = true WHERE id = $1', [user.userId])
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/billing/checkout',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 401, 'Disabled user should be unauthorized for checkout')
+    })
   })
 
   // Each Stripe integration test gets its own outer test() so build(t) cleanup
@@ -76,7 +104,206 @@ await suite('POST /api/billing/checkout', async () => {
       })
 
       assert.equal(response.statusCode, 409)
-      assert.match(response.payload, /custom subscription/)
+      const body = response.json()
+      assert.equal(body.statusCode, 409)
+      assert.equal(body.error, 'Conflict')
+      assert.match(body.message, /custom subscription/)
+    })
+
+    await t.test('returns 409 before contacting Stripe when an active Stripe subscription exists in DB', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+
+      const subResult = await app.pg.query(
+        `INSERT INTO subscriptions (user_id, provider)
+         VALUES ($1, 'stripe')
+         RETURNING id`,
+        [user.userId]
+      )
+      await app.pg.query(
+        `INSERT INTO stripe_subscriptions (subscription_id, stripe_subscription_id, status, plan_code, latest_invoice_settled)
+         VALUES ($1, 'sub_existing_db', 'active', 'yearly_paid', true)`,
+        [subResult.rows[0].id]
+      )
+      t.after(async () => {
+        await app.pg.query('DELETE FROM subscriptions WHERE user_id = $1', [user.userId])
+      })
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/billing/checkout',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.equal(response.statusCode, 409)
+      const body = response.json()
+      assert.equal(body.statusCode, 409)
+      assert.equal(body.error, 'Conflict')
+      assert.match(body.message, /Stripe subscription already exists/)
+    })
+  })
+
+  await test('mocked Stripe checkout flows', async (t) => {
+    const app = await build(t, STRIPE_TEST_ENV)
+
+    await t.test('returns 409 when a live non-terminal Stripe subscription exists for the configured lookup key', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+      await insertStripeCustomer(app, t, { userId: user.userId, stripeCustomerId: 'cus_live_sub' })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const createSession = t.mock.fn(async () => ({ url: 'https://checkout.stripe.com/unused' }))
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        prices: {
+          list: async () => ({ data: [{ id: 'price_123' }] }),
+        },
+        subscriptions: {
+          list: () => asyncIterable([
+            {
+              id: 'sub_live_1',
+              status: 'active',
+              items: {
+                data: [{ price: { lookup_key: app.config.STRIPE_PRICE_LOOKUP_KEY } }],
+              },
+            },
+          ]),
+        },
+        checkout: {
+          sessions: {
+            list: async () => ({ data: [] }),
+            expire: async () => ({}),
+            create: createSession,
+          },
+        },
+      }))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/billing/checkout',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 409)
+      const body = res.json()
+      assert.strictEqual(body.statusCode, 409)
+      assert.strictEqual(body.error, 'Conflict')
+      assert.match(body.message, /Stripe subscription already exists/)
+      assert.strictEqual(createSession.mock.callCount(), 0)
+    })
+
+    await t.test('expires stale open checkout sessions and creates a fresh checkout session', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+      await insertStripeCustomer(app, t, { userId: user.userId, stripeCustomerId: 'cus_open_session' })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const expire = t.mock.fn(async (/** @type {string} */ id) => {
+        if (id === 'cs_already_gone') {
+          throw Object.assign(new Error('No such checkout session'), {
+            type: 'StripeInvalidRequestError',
+            code: 'resource_missing',
+          })
+        }
+        return { id, status: 'expired' }
+      })
+      const createSession = t.mock.fn(async () => ({ url: 'https://checkout.stripe.com/c/pay/cs_fresh' }))
+
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        prices: {
+          list: async () => ({ data: [{ id: 'price_123' }] }),
+        },
+        subscriptions: {
+          list: () => asyncIterable([]),
+        },
+        checkout: {
+          sessions: {
+            list: async () => ({
+              data: [
+                { id: 'cs_stale_1', url: 'https://checkout.stripe.com/c/pay/cs_stale_1' },
+                { id: 'cs_already_gone', url: 'https://checkout.stripe.com/c/pay/cs_already_gone' },
+              ],
+            }),
+            expire,
+            create: createSession,
+          },
+        },
+      }))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/billing/checkout',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 201)
+      assert.deepStrictEqual(res.json(), { url: 'https://checkout.stripe.com/c/pay/cs_fresh' })
+      assert.strictEqual(expire.mock.callCount(), 2)
+      assert.deepStrictEqual(expire.mock.calls[0]?.arguments, ['cs_stale_1'])
+      assert.deepStrictEqual(expire.mock.calls[1]?.arguments, ['cs_already_gone'])
+      assert.strictEqual(createSession.mock.callCount(), 1)
+    })
+
+    await t.test('creates Stripe customer with namespaced idempotency key and returns 201 URL on happy path', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const createCustomer = t.mock.fn(async (/** @type {Record<string, unknown>} */ _params, /** @type {{ idempotencyKey?: string }} */ _opts) => ({
+        id: 'cus_brand_new_123',
+      }))
+      const createSession = t.mock.fn(async (/** @type {Record<string, unknown>} */ _params) => ({
+        url: 'https://checkout.stripe.com/c/pay/cs_new_happy',
+      }))
+
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        prices: {
+          list: async () => ({ data: [{ id: 'price_happy' }] }),
+        },
+        customers: {
+          create: createCustomer,
+        },
+        subscriptions: {
+          list: () => asyncIterable([]),
+        },
+        checkout: {
+          sessions: {
+            list: async () => ({ data: [] }),
+            expire: async () => ({}),
+            create: createSession,
+          },
+        },
+      }))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/billing/checkout',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 201)
+      assert.deepStrictEqual(res.json(), { url: 'https://checkout.stripe.com/c/pay/cs_new_happy' })
+      assert.strictEqual(createCustomer.mock.callCount(), 1)
+      assert.deepStrictEqual(createCustomer.mock.calls[0]?.arguments[1], {
+        idempotencyKey: `create-customer:${user.userId}`,
+      })
+
+      const customerRow = await app.pg.query(
+        'SELECT stripe_customer_id FROM stripe_customers WHERE user_id = $1',
+        [user.userId]
+      )
+      assert.strictEqual(customerRow.rows[0]?.stripe_customer_id, 'cus_brand_new_123')
     })
   })
 

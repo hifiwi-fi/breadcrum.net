@@ -34,6 +34,7 @@ export function makeSyncSubscriptionP ({ fastify }) {
           pg: fastify.pg,
           customerId,
           lookupKey: fastify.config.STRIPE_PRICE_LOOKUP_KEY,
+          log,
         })
         log.info('Subscription synced')
       } catch (err) {

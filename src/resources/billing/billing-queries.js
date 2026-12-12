@@ -134,7 +134,7 @@ export async function getUserBillingProfile ({ pg, userId }) {
  * in a single CTE query, avoiding a two-step non-atomic operation.
  *
  * @param {{ pg: PgClient, data: SyncStripeSubscriptionParams }} params
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} True if the Stripe subscription was written, false if blocked by an active custom grant
  */
 export async function syncStripeSubscriptionToDb ({ pg, data }) {
   const query = SQL`
@@ -144,6 +144,13 @@ export async function syncStripeSubscriptionToDb ({ pg, data }) {
       on conflict (user_id)
       do update set provider = excluded.provider
       where subscriptions.provider = 'stripe'
+         or not exists (
+           select 1
+           from custom_subscriptions cs
+           where cs.subscription_id = subscriptions.id
+             and cs.status = 'active'
+             and (cs.current_period_end is null or cs.current_period_end > now())
+         )
       returning id
     ),
     deleted_custom_subscription as (
@@ -201,8 +208,11 @@ export async function syncStripeSubscriptionToDb ({ pg, data }) {
       latest_invoice_status = excluded.latest_invoice_status,
       latest_invoice_paid_at = excluded.latest_invoice_paid_at,
       latest_invoice_settled = excluded.latest_invoice_settled
+    returning subscription_id
   `
-  await pg.query(query)
+  /** @type {QueryResult<{ subscription_id: string }>} */
+  const results = await pg.query(query)
+  return results.rows.length > 0
 }
 
 /**
@@ -216,7 +226,10 @@ export async function cancelStaleStripeSubscription ({ pg, userId }) {
   const query = SQL`
     update stripe_subscriptions ss
     set
-      status = 'canceled'
+      status = 'canceled',
+      cancel_at_period_end = false,
+      cancel_at = null,
+      latest_invoice_settled = false
     from subscriptions s
     where s.id = ss.subscription_id
       and s.user_id = ${userId}

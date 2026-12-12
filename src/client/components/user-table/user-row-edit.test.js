@@ -94,3 +94,58 @@ for (const existing of [false, true]) {
     assert.deepEqual(JSON.parse(/** @type {string} */ (call?.arguments[1]?.body)), { display_name: 'Gift', current_period_end: '2026-10-08T00:00:00.000Z' })
   })
 }
+
+test('granting a custom subscription is allowed when a Stripe subscription is canceled', async t => {
+  const dom = new JSDOM('<main></main>')
+  /** @type {Array<[string, PropertyDescriptor | undefined]>} */
+  const descriptors = ['window', 'document'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document })
+  const container = dom.window.document.querySelector('main')
+  assert.ok(container)
+  t.after(async () => {
+    await act(() => { render(null, container) })
+    dom.window.close()
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+
+  /** @type {SchemaTypeAdminUserReadClient} */
+  const user = {
+    id: '00000000-0000-0000-0000-000000000002',
+    username: 'canceled-stripe-user',
+    email: 'canceled@example.com',
+    email_confirmed: true,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    admin: false,
+    newsletter_subscription: false,
+    subscription_provider: 'stripe',
+    subscription_status: 'canceled',
+    subscription_period_end: '2026-09-01T00:00:00.000Z',
+    stripe_customer_id: 'cus_canceled',
+  }
+
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 200 }))
+  await act(async () => { render(tc(UserRowEdit, { user, apiUrl: '/api' }), container) })
+
+  const open = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Grant subscription')
+  assert.ok(open, 'Grant subscription button should render for canceled Stripe subscriptions')
+  await act(() => { open.click() })
+
+  const name = container.querySelector('input[name="sub_display_name"]')
+  assert.ok(name instanceof dom.window.HTMLInputElement)
+  name.value = 'Comp'
+
+  const grant = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Grant')
+  assert.ok(grant)
+  await act(async () => { grant.click() })
+
+  assert.equal(fetchMock.mock.callCount(), 1)
+  const call = fetchMock.mock.calls[0]
+  assert.equal(call?.arguments[0], `/api/admin/users/${user.id}/custom-subscription`)
+  assert.equal(call?.arguments[1]?.method, 'put')
+  assert.deepEqual(JSON.parse(/** @type {string} */ (call?.arguments[1]?.body)), { display_name: 'Comp', current_period_end: null })
+})

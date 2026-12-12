@@ -134,10 +134,16 @@ export class StripeSubscriptionView extends SubscriptionView {
    * @returns {boolean}
    */
   isActive (now = new Date()) {
-    // Settlement check applies to all active-ish statuses (active, trialing).
-    // The base class permits both; we require a settled invoice for either.
-    if (!this.latest_invoice_settled) return false
-    return super.isActive(now)
+    if (!super.isActive(now)) return false
+    // Allow upcoming renewal draft invoices while the current paid period is still active.
+    if (
+      this.latest_invoice_status === 'draft' &&
+      this.current_period_end &&
+      this.current_period_end > now
+    ) {
+      return true
+    }
+    return this.latest_invoice_settled === true
   }
 }
 

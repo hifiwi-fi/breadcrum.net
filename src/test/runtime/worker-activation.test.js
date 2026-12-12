@@ -69,7 +69,7 @@ async function workerHarness (t, envData) {
         resolveEpisodeQ: { name: 'resolveEpisode', send: unexpectedSend, insert: unexpectedSend },
         resolveArchiveQ: { name: 'resolveArchive', send: unexpectedSend, insert: unexpectedSend },
         resolveBookmarkQ: { name: 'resolveBookmark', send: unexpectedSend, insert: unexpectedSend },
-        syncSubscriptionQ: { name: 'syncSubscription', send: unexpectedSend },
+        syncSubscriptionQ: { name: 'sync-subscription', send: unexpectedSend },
         cleanupAuthTokensQ: { name: 'cleanupAuthTokens' },
         cleanupStaleResolutionsQ: { name: 'cleanupStaleResolutions' },
       },

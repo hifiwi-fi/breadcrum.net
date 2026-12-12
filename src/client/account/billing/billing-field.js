@@ -3,11 +3,11 @@
 /** @import { FunctionComponent } from 'preact' */
 
 import { html } from 'htm/preact'
-import { useState, useEffect, useCallback } from 'preact/hooks'
-import { useLSP } from '../../hooks/useLSP.js'
-import { useFlags } from '../../hooks/useFlags.js'
-import { useBilling } from '../../hooks/useBilling.js'
-import { useSearchParams } from '../../hooks/useSearchParams.js'
+import { useState, useEffect, useCallback, useRef } from 'preact/hooks'
+import { useLSP } from '#hooks/useLSP.js'
+import { useFlags } from '#hooks/useFlags.js'
+import { useBilling } from '#hooks/useBilling.js'
+import { useSearchParams } from '#hooks/useSearchParams.js'
 
 /**
  * @param {string} apiUrl
@@ -44,6 +44,15 @@ export const BillingField = () => {
   const [error, setError] = useState(/** @type {Error | null} */(null))
   const [actionLoading, setActionLoading] = useState(false)
   const [notice, setNotice] = useState(/** @type {string | null} */(null))
+  const mountedRef = useRef(true)
+  const checkoutSyncingRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const clearBillingParam = useCallback(() => {
     if (typeof window === 'undefined' || !billingParam) return
@@ -51,26 +60,34 @@ export const BillingField = () => {
   }, [billingParam, setParams])
 
   useEffect(() => {
-    if (!billingParam) return
+    if (!billingParam || checkoutSyncingRef.current) return
+    checkoutSyncingRef.current = true
 
     const load = async () => {
       try {
         if (billingParam === 'success') {
-          setError(null)
-          setNotice(null)
-          setNotice(await syncCheckoutBilling(state.apiUrl, refetch))
+          if (mountedRef.current) {
+            setError(null)
+            setNotice(null)
+          }
+          const nextNotice = await syncCheckoutBilling(state.apiUrl, refetch)
+          if (mountedRef.current) setNotice(nextNotice)
         } else if (billingParam === 'cancel') {
-          setNotice('Checkout canceled.')
+          if (mountedRef.current) setNotice('Checkout canceled.')
         }
       } catch (err) {
-        setNotice('Checkout returned, but subscription activation could not be confirmed. Please refresh to check your billing status.')
-        setError(/** @type {Error} */(err))
+        if (mountedRef.current) {
+          setNotice('Checkout returned, but subscription activation could not be confirmed. Please refresh to check your billing status.')
+          setError(/** @type {Error} */(err))
+        }
+      } finally {
+        checkoutSyncingRef.current = false
       }
-      clearBillingParam()
+      if (mountedRef.current) clearBillingParam()
     }
 
     load()
-  }, [billingEnabled, billingParam, clearBillingParam, refetch, state.apiUrl])
+  }, [billingParam, clearBillingParam, refetch, state.apiUrl])
 
   const handleCheckout = useCallback(async (/** @type {Event} */ ev) => {
     ev.preventDefault()
@@ -79,7 +96,7 @@ export const BillingField = () => {
     try {
       const response = await fetch(`${state.apiUrl}/billing/checkout`, {
         method: 'post',
-        headers: { 'content-type': 'application/json' },
+        headers: { accept: 'application/json' },
       })
       if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
         const data = await response.json()
@@ -101,7 +118,7 @@ export const BillingField = () => {
     try {
       const response = await fetch(`${state.apiUrl}/billing/portal`, {
         method: 'post',
-        headers: { 'content-type': 'application/json' },
+        headers: { accept: 'application/json' },
       })
       if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
         const data = await response.json()
@@ -159,6 +176,13 @@ export const BillingField = () => {
         <div>
           <strong>Status:</strong> ${billing?.subscription?.status === 'trialing' ? 'Trialing' : 'Active'}
         </div>
+        ${billing?.subscription?.status === 'trialing' && billing?.subscription?.trial_end
+? html`
+          <div>
+            <strong>Trial ends:</strong> ${new Date(billing.subscription.trial_end).toLocaleDateString()}
+          </div>
+        `
+: null}
         ${billing?.subscription?.current_period_end
 ? html`
           <div>
@@ -169,7 +193,7 @@ export const BillingField = () => {
         ${pm
 ? html`
           <div>
-            <strong>Payment:</strong> ${pm.brand} ending in ${pm.last4}
+            <strong>Payment:</strong> ${pm.last4 ? `${pm.brand} ending in ${pm.last4}` : pm.brand}
           </div>
         `
 : null}

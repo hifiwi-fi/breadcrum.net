@@ -13,7 +13,8 @@ By using any paid services, you agree to the terms outlined here.
 ## 1. Free and Paid Subscriptions
 
 {{ vars.siteName }} offers a free tier and a paid subscription.
-The free tier includes a monthly bookmark quota. Current quota values are defined in the subscriptions docs and controlled by the `free_bookmarks_per_month` feature flag.
+The free tier includes a monthly bookmark quota.
+Current quota values are defined in the subscriptions docs.
 The paid subscription offers unlimited bookmarks and is billed yearly.
 Current subscription details are published on the [subscriptions and pricing](/docs/subscriptions/) page.
 

@@ -3,7 +3,7 @@
 /** @import { FunctionComponent } from 'preact' */
 
 import { html } from 'htm/preact'
-import { useCallback, useMemo, useRef } from 'preact/hooks'
+import { useCallback, useMemo, useRef, useState } from 'preact/hooks'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/preact-query'
 import { defaultFrontendFlags } from '#plugins/api/flags/frontend-flags.js'
 import { defaultBackendFlags } from '#plugins/api/flags/backend-flags.js'
@@ -70,6 +70,7 @@ export const Page = () => {
   const queryClient = useQueryClient()
 
   const formRef = useRef(/** @type {HTMLFormElement | null} */(null))
+  const [validationError, setValidationError] = useState(/** @type {Error | null} */(null))
   const noticeColorFlags = useMemo(
     () => /** @type {Set<string>} */ (
       new Set(Object.values(noticeMessageFlagConfig).map(entry => entry.colorFlag))
@@ -118,6 +119,7 @@ export const Page = () => {
   // Wrapper is necessary: reads typed values from DOM form elements before calling mutate
   const handleFlagSave = useCallback((/** @type {Event} */ev) => {
     ev.preventDefault()
+    setValidationError(null)
 
     const form = formRef.current
     if (!form) return
@@ -134,7 +136,8 @@ export const Page = () => {
         const rawValue = formElement.value.trim()
         const parsed = Number(rawValue)
         if (rawValue === '' || !Number.isFinite(parsed)) {
-          throw new Error(`Invalid numeric value for flag "${flag}"`)
+          setValidationError(new Error(`Invalid numeric value for flag "${flag}"`))
+          return
         }
         payload[flag] = parsed
       } else {
@@ -146,7 +149,7 @@ export const Page = () => {
   }, [saveMutation, formRef])
 
   const isLoading = serverFlagsLoading || saveMutation.isPending
-  const displayError = serverFlagsError || saveMutation.error
+  const displayError = validationError || serverFlagsError || saveMutation.error
 
   return html`
     <div class="bc-admin-flags">

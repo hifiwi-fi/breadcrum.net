@@ -122,7 +122,7 @@ export default fp(async function workerPlugin (fastify) {
   })
 },
 {
-  dependencies: ['env', 'pg', 'cache', 'otel-metrics', 'pgboss'],
+  dependencies: ['env', 'pg', 'cache', 'otel-metrics', 'pgboss', 'billing'],
   name: 'workers',
 })
 

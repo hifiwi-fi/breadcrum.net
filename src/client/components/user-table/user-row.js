@@ -44,6 +44,11 @@ export const UserRow = ({ user, onDelete }) => {
     setEditing(false)
   }, [setEditing])
 
+  const handleReload = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: adminUsersQueryKeyPrefix })
+    queryClient.invalidateQueries({ queryKey: ['admin-user', user.id, state.apiUrl] })
+  }, [queryClient, adminUsersQueryKeyPrefix, user.id, state.apiUrl])
+
   const saveMutation = useMutation({
     mutationFn: async (/** @type {SchemaTypeAdminUserUpdateClient} */newUser) => {
       const payload = diffUpdate(user, newUser)
@@ -107,6 +112,8 @@ export const UserRow = ({ user, onDelete }) => {
       : editing
         ? tc(UserRowEdit, {
             user,
+            apiUrl: state.apiUrl,
+            reload: handleReload,
             onSave: async formState => { await saveMutation.mutateAsync(formState) },
             onDelete: deleteMutation.mutateAsync,
             onCancelEdit: handleCancelEdit,
