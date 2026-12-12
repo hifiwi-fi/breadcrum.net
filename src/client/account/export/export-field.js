@@ -35,8 +35,8 @@ export const ExportField = ({ userId }) => {
       <form method="get" action="/api/export" target="_blank" rel="noopener">
         <p><label>Format <select name="format">
           ${data
-            ? data.formats.map(format => html`<option key=${format.id} value=${format.id}>${format.label}${format.lossless ? ' (lossless)' : ''}</option>`)
-            : html`<option value="json">Breadcrum JSON v1 (lossless)</option>`}
+            ? data.formats.map(format => html`<option key=${format.id} value=${format.id}>${format.label}</option>`)
+            : html`<option value="json">Breadcrum JSON v1</option>`}
         </select></label></p>
         <input type="hidden" name="include_sensitive" value=${String(sensitive)} />
         <input type="hidden" name="include_archive_content" value=${String(archiveContent)} />

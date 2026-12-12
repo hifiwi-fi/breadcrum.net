@@ -106,8 +106,8 @@ const archiveMetadata = object({
 const archive = /** @type {const} */ ({
   ...archiveMetadata,
   properties: { ...archiveMetadata.properties, html_content: text, text_content: text },
-  dependencies: { html_content: ['text_content'], text_content: ['html_content'] },
 })
+const fullArchive = object(archive.properties)
 
 const episode = object({
   ...identity,
@@ -157,6 +157,9 @@ export const exportV1Schema = /** @type {const} @satisfies {JSONSchema} */ ({
     archives: array(archive),
     episodes: array(episode),
   }),
+  if: { properties: { options: { properties: { include_archive_content: { const: true } } } } },
+  then: { properties: { archives: array(fullArchive) } },
+  else: { properties: { archives: array(archiveMetadata) } },
   $schema: 'http://json-schema.org/draft-07/schema#',
   $id: 'schema:breadcrum:export:v1',
   title: 'Breadcrum data export v1',

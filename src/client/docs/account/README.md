@@ -64,6 +64,7 @@ curl --fail --compressed \
 Add `include_sensitive=false` or `include_archive_content=false` to omit those records or fields, and `pretty=true` for indented JSON.
 Use `GET /api/export/meta` for counts and the estimated size of archive bodies before JSON encoding and compression.
 Only one download per account can run at a time.
+The server may ask you to retry shortly (`503 Service Unavailable`) when its download slots are busy.
 Downloads have a two-minute limit and cannot be resumed.
 If a large download is interrupted, retry without archive bodies and validate that the file is complete before relying on it as a backup.
 

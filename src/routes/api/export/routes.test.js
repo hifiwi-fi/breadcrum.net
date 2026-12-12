@@ -10,7 +10,9 @@ import { integrationFixture } from '#test/integration-fixture.js'
 import { loadConfig } from '#config/config.js'
 
 /**
+ * @import { IncomingMessage } from 'node:http'
  * @import { TestContext } from 'node:test'
+ * @import { QueryResult } from 'pg'
  * @import { ExportV1 } from '#resources/export/schemas/export-v1.schema.js'
  * @import { ExportMeta } from './routes.js'
  */
@@ -18,11 +20,12 @@ import { loadConfig } from '#config/config.js'
 test('data export', { timeout: 60000 }, async t => {
   const fixture = await integrationFixture(t)
   await t.test('streams an owner-scoped snapshot and supports disabled accounts', t => verifyExport(t, fixture))
+  await t.test('bounds database use and releases the lease when a database connection fails', t => verifyDownloadCapacity(t, fixture))
   await fixture.assertDisconnected()
 })
 
 /** @param {TestContext} t @param {Awaited<ReturnType<typeof integrationFixture>>} fixture */
-async function verifyExport (t, fixture) {
+async function buildExportApp (t, fixture) {
   const config = loadConfig('api', {
     dotEnvPath: false,
     processEnv: {},
@@ -38,6 +41,12 @@ async function verifyExport (t, fixture) {
   })
   const app = await createApp({ role: 'api', config, serverOptions: { logger: false } })
   t.after(() => app.close())
+  return app
+}
+
+/** @param {TestContext} t @param {Awaited<ReturnType<typeof integrationFixture>>} fixture */
+async function verifyExport (t, fixture) {
+  const app = await buildExportApp(t, fixture)
   const owner = randomUUID()
   const other = randomUUID()
   const empty = randomUUID()
@@ -108,7 +117,9 @@ async function verifyExport (t, fixture) {
   assert.equal(full.headers['cache-control'], 'private, no-store')
   assert.match(String(full.headers['content-disposition']), /^attachment; filename="breadcrum-export-\d{4}-\d{2}-\d{2}\.json"$/)
   const json = gunzipSync(full.rawPayload).toString()
-  const validated = await validator.inject({ method: 'POST', url: '/', headers: { 'content-type': 'application/json' }, payload: json })
+  /** @param {string} payload */
+  const validate = (payload) => validator.inject({ method: 'POST', url: '/', headers: { 'content-type': 'application/json' }, payload })
+  const validated = await validate(json)
   assert.equal(validated.statusCode, 204, validated.payload)
   const data = /** @type {ExportV1} */ (JSON.parse(json))
   assert.equal(new URL(data.$schema).pathname, '/api/export/schemas/v1.json')
@@ -140,12 +151,24 @@ async function verifyExport (t, fixture) {
   assert.equal(partial.statusCode, 200, partial.payload)
   assert.match(partial.payload, /\n {4}\{/)
   const redacted = partial.json()
+  assert.equal((await validate(partial.payload)).statusCode, 204)
+  assert.equal((await validate(JSON.stringify({ ...redacted, archives: data.archives }))).statusCode, 400)
+  assert.equal((await validate(JSON.stringify({ ...data, archives: redacted.archives }))).statusCode, 400)
   assert.deepEqual(redacted.counts, info.counts)
   assert.deepEqual(redacted.counts, { tags: 2, podcast_feeds: 2, bookmarks: 1, archives: 1, episodes: 1 })
   assert.equal(redacted.archives[0].length, 8)
   assert.doesNotMatch(partial.payload, /html_content|sensitive archive|example\.com\/sensitive|"name": "private"/)
   await waitForRelease()
-  assert.equal((await app.inject({ url: '/api/export?format=unknown', headers: auth })).statusCode, 400)
+  for (const url of [
+    '/api/export?format=unknown',
+    '/api/export?include_senstive=false',
+    '/api/export?include_archive_contnt=false',
+    '/api/export/meta?include_senstive=false',
+  ]) {
+    const invalid = await app.inject({ url, headers: auth })
+    assert.equal(invalid.statusCode, 400, invalid.payload)
+    assert.equal(invalid.headers['content-disposition'], undefined)
+  }
 
   await cache.set(leaseKey, 'active', 'PX', 10000)
   assert.equal((await app.inject({ url: '/api/export', headers: auth })).statusCode, 409)
@@ -184,4 +207,130 @@ async function verifyExport (t, fixture) {
   const retry = await app.inject({ url: '/api/export?include_archive_content=false', headers: emptyAuth })
   assert.equal(retry.statusCode, 200, retry.payload)
   assert.equal(retry.json().counts.archives, 1)
+}
+
+/** @param {TestContext} t @param {Awaited<ReturnType<typeof integrationFixture>>} fixture */
+async function verifyDownloadCapacity (t, fixture) {
+  const app = await buildExportApp(t, fixture)
+  /** @param {string} username */
+  async function createUser (username) {
+    const id = randomUUID()
+    const jti = randomUUID()
+    await app.pg.query(SQL`insert into users (id, username, email, password) values
+      (${id}, ${username}, ${username + '@example.com'}, 'not-a-login-password')`)
+    await app.pg.query(SQL`insert into auth_tokens (jti, owner_id, source) values (${jti}, ${id}, 'api')`)
+    return { id, headers: { authorization: `Bearer ${app.jwt.sign({ id, username, jti })}` } }
+  }
+  const [first, second, third] = await Promise.all(['export-first', 'export-second', 'export-third'].map(createUser))
+  assert.ok(first && second && third)
+  const cache = app.redis['cache']
+  assert.ok(cache)
+  const blocker = await app.pg.connect()
+  try {
+    await blocker.query('begin')
+    await blocker.query('lock table tags in access exclusive mode')
+    /** @param {number} count */
+    const waitForSnapshots = (count) => t.waitFor(async () => {
+      /** @type {QueryResult<{ pid: number }>} */
+      const { rows } = await app.pg.query(`select pid from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock' and query like '%archive_stats%'`)
+      assert.equal(rows.length, count)
+      return rows.map(row => row.pid)
+    }, { timeout: 3000, interval: 25 })
+
+    const disconnected = app.inject({ url: '/api/export', headers: first.headers })
+    const [firstPid] = await waitForSnapshots(1)
+    assert.ok(firstPid)
+    const snapshot = app.inject({ url: '/api/export', headers: second.headers })
+    await waitForSnapshots(2)
+    const busy = await app.inject({ url: '/api/export', headers: third.headers })
+    assert.equal(busy.statusCode, 503, busy.payload)
+    assert.ok(busy.headers['retry-after'])
+    assert.equal((await app.inject({ url: '/api/user', headers: third.headers })).statusCode, 200)
+
+    /** @type {QueryResult<{ terminated: boolean }>} */
+    const { rows } = await app.pg.query(SQL`select pg_terminate_backend(${firstPid}) as terminated`)
+    assert.equal(rows[0]?.terminated, true)
+    assert.equal((await disconnected).statusCode, 500)
+    assert.equal(await cache.exists(`breadcrum:export:active:${first.id}`), 0)
+
+    // This insert commits after the second export took its snapshot but before its reads finish.
+    await blocker.query(SQL`insert into bookmarks (owner_id, url) values (${second.id}, 'https://example.com/new')`)
+    await blocker.query('commit')
+    const previous = await snapshot
+    assert.equal(previous.statusCode, 200, previous.payload)
+    assert.deepEqual(previous.json().bookmarks, [])
+    assert.equal(previous.json().counts.bookmarks, 0)
+    await t.waitFor(async () => assert.equal(await cache.exists(`breadcrum:export:active:${second.id}`), 0), { timeout: 2000, interval: 25 })
+    const next = await app.inject({ url: '/api/export', headers: second.headers })
+    assert.equal(next.statusCode, 200, next.payload)
+    assert.equal(next.json().counts.bookmarks, 1)
+  } finally {
+    await blocker.query('rollback')
+    blocker.release()
+  }
+
+  // A cursor can be idle while a slow receiver backpressures the stream. At that point
+  // there is no in-flight query to handle a PostgreSQL connection failure.
+  const largeBookmark = randomUUID()
+  await app.pg.query(SQL`insert into bookmarks (id, owner_id, url) values (${largeBookmark}, ${third.id}, 'https://example.com/slow')`)
+  await app.pg.query(SQL`insert into archives (owner_id, bookmark_id, url, extraction_method, html_content)
+    select ${third.id}, ${largeBookmark}, 'https://example.com/slow', 'server', repeat('x', 8000000) from generate_series(1, 3)`)
+  const address = await app.listen({ host: '127.0.0.1', port: 0 })
+  /** @type {Promise<IncomingMessage>} */
+  const slowResponse = new Promise((resolve, reject) => {
+    get(`${address}/api/export`, { headers: third.headers, signal: t.signal }, response => {
+      response.pause()
+      resolve(response)
+    }).once('error', reject)
+  })
+  const response = await slowResponse
+  const closed = new Promise(resolve => response.once('close', resolve))
+  response.on('error', () => {}) // A deliberately truncated response can emit ECONNRESET.
+  try {
+    assert.equal(response.statusCode, 200)
+    const cursorPid = await t.waitFor(async () => {
+      /** @type {QueryResult<{ pid: number }>} */
+      const { rows } = await app.pg.query(`select pid from pg_stat_activity
+        where datname = current_database() and state = 'idle in transaction' and query = 'fetch forward 1 from export_rows'`)
+      assert.ok(rows[0])
+      return rows[0].pid
+    }, { timeout: 4000, interval: 25 })
+    assert.equal(await cache.exists(`breadcrum:export:active:${third.id}`), 1)
+    await app.pg.query(SQL`select pg_terminate_backend(${cursorPid})`)
+    response.resume()
+    await closed
+    assert.equal(response.complete, false)
+    await t.waitFor(async () => assert.equal(await cache.exists(`breadcrum:export:active:${third.id}`), 0), { timeout: 3000, interval: 25 })
+    assert.equal((await app.inject({ url: '/api/export?include_archive_content=false', headers: third.headers })).statusCode, 200)
+  } finally {
+    response.destroy()
+  }
+
+  const thirdLease = `breadcrum:export:active:${third.id}`
+  await t.waitFor(async () => assert.equal(await cache.exists(thirdLease), 0), { timeout: 2000, interval: 25 })
+  const pending = Promise.withResolvers()
+  const lateResult = Promise.withResolvers()
+  const originalSet = cache.set
+  const originalTimeout = AbortSignal.timeout
+  const timeoutMock = t.mock.method(AbortSignal, 'timeout', (/** @type {number} */ ms) => originalTimeout(ms === 120_000 ? 250 : ms))
+  const redisMock = t.mock.method(cache, 'set', async (/** @type {unknown[]} */ ...args) => {
+    await pending.promise
+    const result = await Reflect.apply(originalSet, cache, args)
+    lateResult.resolve(result)
+    return result
+  })
+  try {
+    // The response must time out without waiting for Redis to finish acquiring the lease.
+    const timedOut = await app.inject({ url: '/api/export', headers: third.headers })
+    assert.equal(timedOut.statusCode, 504, timedOut.payload)
+    assert.equal(timedOut.headers['content-disposition'], undefined)
+  } finally {
+    timeoutMock.mock.restore()
+    redisMock.mock.restore()
+    pending.resolve(undefined)
+  }
+  assert.equal(await lateResult.promise, 'OK')
+  await t.waitFor(async () => assert.equal(await cache.exists(thirdLease), 0), { timeout: 2000, interval: 25 })
+  assert.equal((await app.inject({ url: '/api/export?include_archive_content=false', headers: third.headers })).statusCode, 200)
 }

@@ -90,6 +90,7 @@ async function * readRows (client, collection, query, signal) {
       yield record
     }
   }
+  signal.throwIfAborted()
   await client.query('close export_rows')
 }
 
