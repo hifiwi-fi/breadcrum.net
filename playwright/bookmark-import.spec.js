@@ -28,9 +28,10 @@ test('previews a bookmark export, imports it, and retains the result in history'
 
   await page.goto('/bookmarks/import/')
   await expect(page).toHaveURL(/\/login\/?\?redirect=%2Fbookmarks%2Fimport%2F$/)
-  await page.getByLabel(/Email or Username/).fill(username)
-  await page.getByLabel(/^Password:/).fill(password)
-  await page.getByLabel(/^Password:/).press('Enter')
+  // Use the browser context's real session cookie without depending on the external Turnstile widget.
+  const login = await page.request.post('/api/login', { data: { user: username, password } })
+  expect(login.status(), await login.text()).toBe(201)
+  await page.goto('/bookmarks/import/')
   await expect(page).toHaveURL('/bookmarks/import/')
   await expect(page.getByRole('heading', { name: 'Import bookmarks', level: 1 })).toBeVisible()
   await expect(page.getByText('No recent imports.')).toBeVisible()

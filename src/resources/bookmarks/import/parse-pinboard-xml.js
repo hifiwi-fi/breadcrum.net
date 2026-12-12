@@ -3,9 +3,7 @@ import { parseDocument } from './parse-document.js'
 
 /** @param {string} text */
 export function parsePinboardXml (text) {
-  if (/<!\s*(?:doctype|entity)\b/i.test(text)) {
-    throw new BookmarkImportInputError('DTD and entity declarations are not allowed in bookmark XML.')
-  }
+  rejectXmlDeclarations(text)
 
   // DOMParser represents XML syntax errors as a parsererror document.
   const root = parseDocument(text, 'application/xml').documentElement
@@ -29,6 +27,31 @@ export function parsePinboardXml (text) {
     dt: root.getAttribute('dt'),
     tag: root.getAttribute('tag'),
     posts,
+  }
+}
+
+/** @param {string} text */
+function rejectXmlDeclarations (text) {
+  // Skip only XML constructs whose contents are literal, before passing any input to DOMParser.
+  const opener = /<[!?]/g
+  const declaration = /<!\s*(?:doctype|entity)\b/iy
+  for (let match = opener.exec(text); match; match = opener.exec(text)) {
+    const start = match.index
+    declaration.lastIndex = start
+    if (declaration.test(text)) {
+      throw new BookmarkImportInputError('DTD and entity declarations are not allowed in bookmark XML.')
+    }
+    /** @type {[string, string] | undefined} */
+    let literal
+    if (text.startsWith('<!--', start)) literal = ['<!--', '-->']
+    else if (text.startsWith('<![CDATA[', start)) literal = ['<![CDATA[', ']]>']
+    else if (match[0] === '<?') literal = ['<?', '?>']
+    if (literal) {
+      const [prefix, suffix] = literal
+      const end = text.indexOf(suffix, start + prefix.length)
+      if (end === -1) throw new BookmarkImportInputError('Invalid Pinboard XML export: expected a <posts> document.')
+      opener.lastIndex = end + suffix.length
+    }
   }
 }
 

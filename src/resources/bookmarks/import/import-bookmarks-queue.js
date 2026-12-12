@@ -11,6 +11,7 @@ import { defaultQueueOptions } from '#resources/pgboss/default-job-options.js'
 
 export const importBookmarksQName = 'importBookmarks'
 export const importBookmarksFailedQName = 'importBookmarksFailed'
+export const reconcileBookmarkImportsQName = 'reconcileBookmarkImports'
 
 /**
  * @param {{ boss: PgBoss }} params
@@ -26,9 +27,10 @@ export async function createImportBookmarksQ ({ boss }) {
   }
   await boss.createQueue(importBookmarksQName, options)
   await boss.updateQueue(importBookmarksQName, options)
+  await boss.createQueue(reconcileBookmarkImportsQName, defaultQueueOptions)
 
   return {
     name: importBookmarksQName,
-    send: (data, options) => boss.send(importBookmarksQName, data, options),
+    send: (data, options) => boss.send(importBookmarksQName, data, { ...options, id: data.importId }),
   }
 }

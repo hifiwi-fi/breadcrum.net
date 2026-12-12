@@ -11,13 +11,20 @@ import { useSearchParamsAll } from '#hooks/useSearchParams.js'
 import { useWindow } from '#hooks/useWindow.js'
 import { BookmarkList } from '#components/bookmark/bookmark-list.js'
 import { Search } from '#components/search/index.js'
-import { useBookmarks } from '#hooks/useBookmarks.js'
+import { clearBookmarkPagination, useBookmarks } from '#hooks/useBookmarks.js'
 import { PaginationButtons } from '#components/pagination-buttons/index.js'
 import { useResolvePolling } from '#hooks/useResolvePolling.js'
 import { withinResolvingWindow } from '#hooks/resolve-timeout.js'
 import { BookmarkQuickAdd } from '#components/bookmark/bookmark-quick-add.js'
 import { LoadingPlaceholder } from '#components/loading-placeholder/index.js'
 import { mountPage } from '#client/lib/mount-page.js'
+
+/** @param {URLSearchParams | null} searchParams */
+export function removeTagFilter (searchParams) {
+  const params = clearBookmarkPagination(new URLSearchParams(searchParams ?? ''))
+  params.delete('tag')
+  return params
+}
 
 /** @type {FunctionComponent} */
 export const Page = () => {
@@ -63,8 +70,8 @@ export const Page = () => {
   }, [window])
 
   const dateParams = new URLSearchParams(searchParamsAll || '')
-  dateParams.delete('before_id')
-  dateParams.delete('after_id')
+  dateParams.delete('before_cursor')
+  dateParams.delete('after_cursor')
   const formatDateValue = (/** @type {Date | null} */ date) => {
     if (!date || Number.isNaN(date.valueOf())) return ''
     const year = date.getFullYear()
@@ -95,9 +102,8 @@ export const Page = () => {
   const topDateValue = formatDateValue(topBookmarkDate) || formatDateValue(cursorDate)
   const bottomDateValue = formatDateValue(bottomBookmarkDate) || formatDateValue(cursorDate)
 
-  const tagFilterRemovedParams = new URLSearchParams(dateParams)
-  const tagFilter = tagFilterRemovedParams.get('tag')
-  tagFilterRemovedParams.delete('tag')
+  const tagFilter = searchParamsAll?.get('tag')
+  const tagFilterRemovedParams = removeTagFilter(searchParamsAll)
 
   /** @typedef {TypeBookmarkReadClient['archives'][number] | null | undefined} BookmarkArchive */
   /** @typedef {TypeBookmarkReadClient['episodes'][number] | null | undefined} BookmarkEpisode */

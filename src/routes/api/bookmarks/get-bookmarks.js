@@ -1,12 +1,25 @@
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  * @import { SchemaBookmarkRead } from './schemas/schema-bookmark-read.js'
- * @import { GetBookmarksQueryParams } from './get-bookmarks-query.js'
+ * @import { BookmarkCursor, BookmarkPageRow, GetBookmarksQueryParams } from './get-bookmarks-query.js'
  */
 
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 import { getBookmarks } from './get-bookmarks-query.js'
 import { addMillisecond } from './addMillisecond.js'
 import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
+
+const maxCursorLength = 8192
+const nonceLength = 12
+const tagLength = 16
+const cursorSchema = /** @type {const} */ ({
+  type: 'string',
+  minLength: 1,
+  maxLength: maxCursorLength,
+  pattern: '^[A-Za-z0-9_-]+$',
+})
+
+/** @typedef {'before' | 'after'} CursorDirection */
 
 /**
  * @type {FastifyPluginAsyncJsonSchemaToTs<{
@@ -17,6 +30,10 @@ import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
  *  }>}
 */
 export async function getBookmarksHandler (fastify) {
+  const secret = fastify.config.JWT_SECRET
+  if (secret === undefined) throw new Error('JWT_SECRET is required for bookmark pagination')
+  const cursorKey = createHmac('sha256', secret).update('breadcrum:bookmark-cursor:v1').digest()
+
   fastify.get(
     '/',
     {
@@ -35,15 +52,13 @@ export async function getBookmarksHandler (fastify) {
               type: 'string',
               format: 'date-time',
             },
-            before_id: {
-              type: 'string',
-              format: 'uuid',
-              description: 'Use with before to page from the exact bookmark position. If unavailable, use the date boundary.',
+            before_cursor: {
+              ...cursorSchema,
+              description: 'Opaque pagination token from the previous response for older bookmarks.',
             },
-            after_id: {
-              type: 'string',
-              format: 'uuid',
-              description: 'Use with after to page from the exact bookmark position. If unavailable, use the date boundary.',
+            after_cursor: {
+              ...cursorSchema,
+              description: 'Opaque pagination token from the previous response for newer bookmarks.',
             },
             per_page: {
               type: 'integer',
@@ -78,13 +93,11 @@ export async function getBookmarksHandler (fastify) {
           dependencies: {
             before: { allOf: [{ not: { required: ['after', 'url'] } }] },
             after: { allOf: [{ not: { required: ['before', 'url'] } }] },
-            before_id: {
-              required: ['before'],
-              not: { anyOf: [{ required: ['after'] }, { required: ['url'] }] },
+            before_cursor: {
+              not: { anyOf: [{ required: ['before'] }, { required: ['after'] }, { required: ['after_cursor'] }, { required: ['url'] }] },
             },
-            after_id: {
-              required: ['after'],
-              not: { anyOf: [{ required: ['before'] }, { required: ['url'] }] },
+            after_cursor: {
+              not: { anyOf: [{ required: ['before'] }, { required: ['after'] }, { required: ['url'] }] },
             },
           },
         },
@@ -105,8 +118,8 @@ export async function getBookmarksHandler (fastify) {
                 properties: {
                   before: { type: ['string'], nullable: true, format: 'date-time' },
                   after: { type: ['string'], nullable: true, format: 'date-time' },
-                  before_id: { type: 'string', nullable: true, format: 'uuid' },
-                  after_id: { type: 'string', nullable: true, format: 'uuid' },
+                  before_cursor: { type: 'string', nullable: true },
+                  after_cursor: { type: 'string', nullable: true },
                   top: { type: 'boolean' },
                   bottom: { type: 'boolean' },
                 },
@@ -123,8 +136,8 @@ export async function getBookmarksHandler (fastify) {
       const {
         before,
         after,
-        before_id: beforeId,
-        after_id: afterId,
+        before_cursor: beforeToken,
+        after_cursor: afterToken,
         per_page: perPage,
         url,
         exact_url: exactUrl,
@@ -146,8 +159,12 @@ export async function getBookmarksHandler (fastify) {
       if (tag) bookmarkParams.tag = tag
       if (before) bookmarkParams.before = before
       if (after) bookmarkParams.after = after
-      if (beforeId) bookmarkParams.beforeId = beforeId
-      if (afterId) bookmarkParams.afterId = afterId
+      try {
+        if (beforeToken) bookmarkParams.beforeCursor = openCursor(cursorKey, userId, 'before', beforeToken)
+        if (afterToken) bookmarkParams.afterCursor = openCursor(cursorKey, userId, 'after', afterToken)
+      } catch {
+        return reply.badRequest('Invalid bookmark cursor')
+      }
       if (url) {
         try {
           const workingUrl = exactUrl ? url : (await normalizeURL(new URL(url), { cache: fastify.cache, followShorteners: false, logger: request.log })).toString()
@@ -159,33 +176,29 @@ export async function getBookmarksHandler (fastify) {
 
       const rows = await getBookmarks({ fastify, ...bookmarkParams })
 
-      const top = Boolean(
-        (!before && !after) ||
-        (after && rows.length <= perPage)
-      )
-      const bottom = Boolean(
-        (before && rows.length <= perPage) ||
-        (!before && !after && rows.length <= perPage)
-      )
+      const older = Boolean(before || beforeToken)
+      const newer = Boolean(after || afterToken)
+      const top = !older && (!newer || rows.length <= perPage)
+      const bottom = !newer && rows.length <= perPage
 
       if (rows.length > perPage) {
-        if (after) {
+        if (newer) {
           rows.shift()
         } else {
           rows.pop()
         }
       }
 
-      const nextPage = bottom ? null : rows.at(-1)?.created_at ?? null
-      const prevPage = top ? null : addMillisecond(rows[0]?.created_at)
+      const next = bottom ? undefined : rows.at(-1)
+      const prev = top ? undefined : rows[0]
 
       const response = {
-        data: rows,
+        data: rows.map(({ cursor_created_at: _cursorCreatedAt, ...bookmark }) => bookmark),
         pagination: {
-          before: nextPage,
-          after: prevPage,
-          before_id: bottom ? null : rows.at(-1)?.id ?? null,
-          after_id: top ? null : rows[0]?.id ?? null,
+          before: next?.created_at ?? null,
+          after: addMillisecond(prev?.created_at),
+          before_cursor: next ? sealCursor(cursorKey, userId, 'before', next) : null,
+          after_cursor: prev ? sealCursor(cursorKey, userId, 'after', prev) : null,
           top,
           bottom,
         },
@@ -194,4 +207,30 @@ export async function getBookmarksHandler (fastify) {
       return reply.code(200).send(response)
     }
   )
+}
+
+/** @param {Buffer} key @param {string} ownerId @param {CursorDirection} direction @param {BookmarkPageRow} row */
+function sealCursor (key, ownerId, direction, { cursor_created_at: createdAt, title, url, id }) {
+  // Keep private title/URL out of browser history and request logs, even if the token is copied.
+  const nonce = randomBytes(nonceLength)
+  const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: tagLength })
+  cipher.setAAD(Buffer.from(`${ownerId}:${direction}`))
+  const ciphertext = cipher.update(JSON.stringify({ createdAt, title, url, id }), 'utf8')
+  const token = Buffer.concat([nonce, ciphertext, cipher.final(), cipher.getAuthTag()]).toString('base64url')
+  return token.length <= maxCursorLength ? token : null
+}
+
+/** @param {Buffer} key @param {string} ownerId @param {CursorDirection} direction @param {string} token */
+function openCursor (key, ownerId, direction, token) {
+  const bytes = Buffer.from(token, 'base64url')
+  if (bytes.length <= nonceLength + tagLength || bytes.toString('base64url') !== token) {
+    throw new Error('Invalid bookmark cursor encoding')
+  }
+
+  const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, nonceLength), { authTagLength: tagLength })
+  decipher.setAAD(Buffer.from(`${ownerId}:${direction}`))
+  decipher.setAuthTag(bytes.subarray(-tagLength))
+  const payload = Buffer.concat([decipher.update(bytes.subarray(nonceLength, -tagLength)), decipher.final()])
+  // Only authenticated payloads issued by sealCursor reach JSON parsing or SQL.
+  return /** @type {BookmarkCursor} */ (JSON.parse(payload.toString('utf8')))
 }

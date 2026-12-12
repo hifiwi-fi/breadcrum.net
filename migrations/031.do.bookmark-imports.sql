@@ -22,6 +22,8 @@ create table bookmark_imports (
 create index bookmark_imports_owner_created_idx on bookmark_imports (owner_id, created_at desc);
 create unique index bookmark_imports_one_active_per_owner_idx on bookmark_imports (owner_id)
   where status in ('queued', 'processing');
+create index bookmark_imports_active_updated_idx on bookmark_imports (updated_at, id)
+  where status in ('queued', 'processing');
 
 create trigger set_timestamp_bookmark_imports
   before update on bookmark_imports
