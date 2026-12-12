@@ -291,11 +291,13 @@ async function geoipPlugin (fastify, { inspection }) {
       }
     }
   }
+  const watcherLifetime = new AbortController()
   watchFile(path, { persistent: false }, reload)
-  fastify.addHook('onClose', async () => {
+  watcherLifetime.signal.addEventListener('abort', () => {
     generation++
     unwatchFile(path, reload)
-  })
+  }, { once: true })
+  fastify.addHook('onClose', async () => watcherLifetime.abort())
 
   /** @type {GeoIpLookup} */
   const geoip = {
