@@ -12,6 +12,12 @@ Tracking issue: [hifiwi-fi/breadcrum.net#960](https://github.com/hifiwi-fi/bread
    The PostgreSQL 17 integration test covers upgrade, rollback, legacy writes, and cascades.
 3. [Pagination indexes (#967)](https://github.com/hifiwi-fi/breadcrum.net/pull/967) adds concurrent `(owner_id, created_at desc)` indexes for bookmarks, archives, and episodes.
    These support the timestamp range within a tenant without changing sort tie-breaks or cursor semantics.
+4. [Full-text search indexes (#968)](https://github.com/hifiwi-fi/breadcrum.net/pull/968) proposes concurrent GIN `(owner_id, tsv)` indexes while retaining the existing full-text indexes.
+   Verify `btree_gin` availability and migration-role privileges, then benchmark representative search plans and write costs before adopting the candidates.
+   These indexes improve potential access paths; they do not enforce tenant isolation.
+
+This stack covers Phase 1 only and has not been deployed.
+Track database role separation, row-level security, and sharing as follow-up work in [#960](https://github.com/hifiwi-fi/breadcrum.net/issues/960).
 
 ## Baseline
 
@@ -102,7 +108,8 @@ Coordinate migration numbering with other pending migrations before merging and 
    - `episodes (owner_id, podcast_feed_id)` referencing `podcast_feeds (owner_id, id) on delete cascade`.
    - `users (id, default_podcast_feed_id)` referencing `podcast_feeds (owner_id, id)`.
 4. Update `prune_tags()` to scope deletion to `OLD.tag_id` and `OLD.owner_id` instead of scanning all tenants.
-5. Enable the standard `btree_gin` extension and update full-text search indexes on `bookmarks`, `archives`, and `episodes` to `USING gin (owner_id, tsv)`.
+5. Enable the standard `btree_gin` extension and evaluate additive `USING gin (owner_id, tsv)` indexes on `bookmarks`, `archives`, and `episodes`.
+   Keep the original indexes until measurements justify removing them.
 6. Add tenant-leading `(owner_id, created_at desc)` pagination indexes on `bookmarks`, `archives`, and `episodes`.
 7. Scope the `auth_tokens` lookup and last-seen update in `src/plugins/api/jwt.js` to both the token ID and its owner.
 
