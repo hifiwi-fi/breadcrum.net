@@ -46,9 +46,13 @@ export async function putAdminCustomSubscription (fastify, _opts) {
     async function putAdminCustomSubscriptionHandler (request, reply) {
       const { id: targetUserId } = request.params
       const {
-        display_name: displayName,
+        display_name: rawDisplayName,
         current_period_end: currentPeriodEnd
       } = request.body
+      const displayName = rawDisplayName.trim()
+      if (!displayName) {
+        return reply.badRequest('display_name cannot be blank')
+      }
 
       const result = await withUserBillingLock({
         pg: fastify.pg,

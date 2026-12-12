@@ -78,17 +78,19 @@ function getQueryValues (query) {
 /**
  * @param {{
  *   userId?: string | null,
+ *   verifiedUserId?: string | null,
  *   syncWriteResult?: boolean,
  *   onStep?: (step: string) => void,
  * }} [opts]
  */
-function makeMockPg ({ userId = 'user-1', syncWriteResult = true, onStep } = {}) {
+function makeMockPg ({ userId = 'user-1', verifiedUserId = userId, syncWriteResult = true, onStep } = {}) {
   /** @type {unknown[]} */
   const queries = []
   let transactCount = 0
+  let mappingLookupCount = 0
 
   /** @param {unknown} query */
-  async function runQuery (query, inTransaction = false) {
+  async function runQuery (query) {
     queries.push(query)
     const text = getQueryText(query)
     if (text.includes('pg_advisory_xact_lock(3,')) {
@@ -100,8 +102,10 @@ function makeMockPg ({ userId = 'user-1', syncWriteResult = true, onStep } = {})
       return { rows: [] }
     }
     if (text.includes('select user_id')) {
-      onStep?.(inTransaction ? 'mapping-tx' : 'mapping-pre')
-      return { rows: userId ? [{ user_id: userId }] : [] }
+      mappingLookupCount++
+      const resolvedUserId = mappingLookupCount === 1 ? userId : verifiedUserId
+      onStep?.(mappingLookupCount === 1 ? 'mapping-initial' : 'mapping-verified')
+      return { rows: resolvedUserId ? [{ user_id: resolvedUserId }] : [] }
     }
     if (text.includes('update stripe_subscriptions')) {
       onStep?.('cancel-stale')
@@ -115,11 +119,11 @@ function makeMockPg ({ userId = 'user-1', syncWriteResult = true, onStep } = {})
   }
 
   const client = {
-    query: (/** @type {unknown} */ q) => runQuery(q, true),
+    query: (/** @type {unknown} */ q) => runQuery(q),
   }
 
   const pg = /** @type {FastifyInstance['pg']} */ (/** @type {unknown} */ ({
-    query: (/** @type {unknown} */ q) => runQuery(q, false),
+    query: (/** @type {unknown} */ q) => runQuery(q),
     async transact (/** @type {(client: PoolClient) => Promise<unknown>} */ callback) {
       transactCount++
       onStep?.('tx-start')
@@ -133,7 +137,7 @@ function makeMockPg ({ userId = 'user-1', syncWriteResult = true, onStep } = {})
 }
 
 describe('syncStripeSubscription', () => {
-  it('reads Stripe outside the transaction, then acquires customer and user locks before writing', async () => {
+  it('acquires customer lock before reading Stripe, then acquires user lock and re-verifies mapping before writing', async () => {
     /** @type {string[]} */
     const order = []
     const { pg, queries } = makeMockPg({ onStep: step => order.push(step) })
@@ -147,12 +151,12 @@ describe('syncStripeSubscription', () => {
     })
 
     assert.deepEqual(order, [
-      'mapping-pre',
-      'stripe-read',
       'tx-start',
       'lock-customer',
-      'mapping-tx',
+      'mapping-initial',
+      'stripe-read',
       'lock-user',
+      'mapping-verified',
       'write',
       'tx-end',
     ])
@@ -161,7 +165,35 @@ describe('syncStripeSubscription', () => {
     assert.ok(writeValues.includes('sub_1'))
   })
 
-  it('returns early for an unknown customer without calling Stripe or opening a transaction', async () => {
+  it('returns early without writing when the user is deleted concurrently before user lock is acquired', async () => {
+    /** @type {string[]} */
+    const order = []
+    const { pg } = makeMockPg({
+      userId: 'user-1',
+      verifiedUserId: null,
+      onStep: step => order.push(step),
+    })
+    const stripe = makeMockStripe([[makeStripeSubscription()]], () => order.push('stripe-read'))
+
+    await syncStripeSubscription({
+      stripe,
+      pg,
+      customerId: 'cus_1',
+      lookupKey: 'annual',
+    })
+
+    assert.deepEqual(order, [
+      'tx-start',
+      'lock-customer',
+      'mapping-initial',
+      'stripe-read',
+      'lock-user',
+      'mapping-verified',
+      'tx-end',
+    ])
+  })
+
+  it('returns early for an unknown customer without calling Stripe', async () => {
     let stripeCalled = false
     const { pg, getTransactCount } = makeMockPg({ userId: null })
     const stripe = makeMockStripe([[]], () => { stripeCalled = true })
@@ -174,7 +206,7 @@ describe('syncStripeSubscription', () => {
     })
 
     assert.equal(stripeCalled, false)
-    assert.equal(getTransactCount(), 0)
+    assert.equal(getTransactCount(), 1)
   })
 
   it('cancels stale local Stripe subscription when Stripe has no matching live subscription', async () => {
@@ -351,8 +383,10 @@ describe('syncStripeSubscription', () => {
     assert.match(warnings[0]?.msg ?? '', /active custom grant/i)
   })
 
-  it('propagates Stripe API errors without opening a database transaction', async () => {
-    const { pg, getTransactCount } = makeMockPg()
+  it('propagates Stripe API errors without acquiring user lock or writing to the database', async () => {
+    /** @type {string[]} */
+    const order = []
+    const { pg } = makeMockPg({ onStep: step => order.push(step) })
     const stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
       subscriptions: {
         list () {
@@ -374,6 +408,6 @@ describe('syncStripeSubscription', () => {
       }),
       /Stripe rate limit exceeded/
     )
-    assert.equal(getTransactCount(), 0)
+    assert.deepEqual(order, ['tx-start', 'lock-customer', 'mapping-initial'])
   })
 })

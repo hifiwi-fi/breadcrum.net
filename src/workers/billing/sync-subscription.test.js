@@ -147,12 +147,19 @@ describe('makeSyncSubscriptionP', () => {
       },
     }))
 
-    const pg = /** @type {FastifyInstance['pg']} */ (/** @type {unknown} */ ({
-      async query () {
-        return { rows: [{ user_id: 'user-1' }] }
+    const client = {
+      async query (/** @type {{ text?: string }} */ q) {
+        const sql = typeof q === 'string' ? q : q.text ?? ''
+        if (sql.includes('from stripe_customers')) {
+          return { rows: [{ user_id: 'user-1' }] }
+        }
+        return { rows: [] }
       },
-      async transact () {
-        assert.fail('Should not open transaction when Stripe fails')
+    }
+
+    const pg = /** @type {FastifyInstance['pg']} */ (/** @type {unknown} */ ({
+      async transact (/** @type {(c: typeof client) => Promise<void>} */ fn) {
+        await fn(client)
       },
     }))
 

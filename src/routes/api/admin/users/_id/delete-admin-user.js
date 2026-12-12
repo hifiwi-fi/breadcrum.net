@@ -136,7 +136,20 @@ async function cancelAllStripeSubscriptions ({ stripe, customerId }) {
       try {
         await stripe.subscriptions.cancel(subscription.id)
       } catch (err) {
-        if (!isStripeResourceMissingError(err)) throw err
+        if (isStripeResourceMissingError(err)) continue
+        if (!isStripeInvalidRequestError(err)) throw err
+
+        try {
+          const retrieved = await stripe.subscriptions.retrieve(subscription.id)
+          if (['canceled', 'incomplete_expired'].includes(retrieved.status)) {
+            continue
+          }
+        } catch (retrieveErr) {
+          if (isStripeResourceMissingError(retrieveErr)) continue
+          throw retrieveErr
+        }
+
+        throw err
       }
     }
 
@@ -150,10 +163,20 @@ async function cancelAllStripeSubscriptions ({ stripe, customerId }) {
  * @param {unknown} err
  * @returns {boolean}
  */
-function isStripeResourceMissingError (err) {
+function isStripeInvalidRequestError (err) {
   if (!err || typeof err !== 'object') return false
 
-  const stripeErr = /** @type {{ type?: unknown, code?: unknown, raw?: { code?: unknown } }} */ (err)
-  return stripeErr.type === 'StripeInvalidRequestError' &&
-    (stripeErr.code === 'resource_missing' || stripeErr.raw?.code === 'resource_missing')
+  const stripeErr = /** @type {{ type?: unknown }} */ (err)
+  return stripeErr.type === 'StripeInvalidRequestError'
+}
+
+/**
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isStripeResourceMissingError (err) {
+  if (!isStripeInvalidRequestError(err)) return false
+
+  const stripeErr = /** @type {{ code?: unknown, raw?: { code?: unknown } }} */ (err)
+  return stripeErr.code === 'resource_missing' || stripeErr.raw?.code === 'resource_missing'
 }

@@ -68,7 +68,79 @@ export async function postBillingCheckout (fastify, _opts) {
         return reply.internalServerError('Price not found for lookup key.')
       }
 
-      const result = await withUserBillingLock({
+      /**
+       * @param {string} customerId
+       */
+      const createCheckoutSessionForCustomer = async (customerId) => {
+        for await (const sub of stripe.subscriptions.list({
+          customer: customerId,
+          status: 'all',
+        })) {
+          const hasMatchingPlan = sub.items.data.some(item => item.price.lookup_key === lookupKey)
+          if (!['canceled', 'incomplete_expired'].includes(sub.status) && hasMatchingPlan) {
+            return /** @type {const} */ ({ kind: 'conflict', message: 'A Stripe subscription already exists; use the billing portal to manage it.' })
+          }
+        }
+
+        const openSessions = await stripe.checkout.sessions.list({
+          customer: customerId,
+          status: 'open',
+          limit: 100,
+        })
+        for (const openSession of openSessions.data) {
+          try {
+            await stripe.checkout.sessions.expire(openSession.id)
+          } catch (err) {
+            if (!isIgnorableCheckoutExpireError(err)) {
+              throw err
+            }
+            if (!isStripeResourceMissingError(err)) {
+              try {
+                const retrieved = await stripe.checkout.sessions.retrieve(openSession.id)
+                if (retrieved.status === 'complete') {
+                  return /** @type {const} */ ({ kind: 'conflict', message: 'A Stripe subscription already exists; use the billing portal to manage it.' })
+                }
+              } catch (retrieveErr) {
+                if (!isStripeResourceMissingError(retrieveErr)) {
+                  throw retrieveErr
+                }
+              }
+            }
+          }
+        }
+
+        const baseUrl = `${fastify.config.TRANSPORT}://${fastify.config.HOST}`
+        const successUrl = `${baseUrl}/account/?billing=success`
+        const cancelUrl = `${baseUrl}/account/?billing=cancel`
+
+        const session = await stripe.checkout.sessions.create({
+          mode: 'subscription',
+          customer: customerId,
+          allow_promotion_codes: true,
+          line_items: [
+            {
+              price: price.id,
+              quantity: 1,
+            },
+          ],
+          success_url: successUrl,
+          cancel_url: cancelUrl,
+          client_reference_id: userId,
+          subscription_data: {
+            metadata: {
+              user_id: userId,
+            },
+          },
+        })
+
+        if (!session.url) {
+          return /** @type {const} */ ({ kind: 'internalError', message: 'Checkout session missing URL.' })
+        }
+
+        return /** @type {const} */ ({ kind: 'ok', url: session.url })
+      }
+
+      let result = await withUserBillingLock({
         pg: fastify.pg,
         userId,
         operation: async client => {
@@ -81,13 +153,12 @@ export async function postBillingCheckout (fastify, _opts) {
             return /** @type {const} */ ({ kind: 'conflict', message: existingConflict })
           }
 
-          let customerId = await getStripeCustomerId({
+          const existingCustomerId = await getStripeCustomerId({
             pg: client,
             userId,
           })
-          const hadExistingCustomer = Boolean(customerId)
 
-          if (!customerId) {
+          if (!existingCustomerId) {
             const profile = await getUserBillingProfile({
               pg: client,
               userId,
@@ -107,72 +178,44 @@ export async function postBillingCheckout (fastify, _opts) {
               idempotencyKey: `create-customer:${userId}`,
             })
 
-            // Persist outside the lock transaction so a later Stripe failure does not roll back the customer mapping.
-            customerId = await upsertStripeCustomer({
-              pg: fastify.pg,
+            const customerId = await upsertStripeCustomer({
+              pg: client,
               userId,
               stripeCustomerId: customer.id,
             })
+
+            // Commit the new customer mapping before creating the checkout session so a later Stripe failure does not roll it back.
+            return /** @type {const} */ ({ kind: 'created', customerId })
           }
 
-          if (hadExistingCustomer) {
-            for await (const sub of stripe.subscriptions.list({
-              customer: customerId,
-              status: 'all',
-            })) {
-              const hasMatchingPlan = sub.items.data.some(item => item.price.lookup_key === lookupKey)
-              if (!['canceled', 'incomplete_expired'].includes(sub.status) && hasMatchingPlan) {
-                return /** @type {const} */ ({ kind: 'conflict', message: 'A Stripe subscription already exists; use the billing portal to manage it.' })
-              }
-            }
-          }
-
-          const openSessions = await stripe.checkout.sessions.list({
-            customer: customerId,
-            status: 'open',
-            limit: 100,
-          })
-          for (const openSession of openSessions.data) {
-            try {
-              await stripe.checkout.sessions.expire(openSession.id)
-            } catch (err) {
-              if (!isIgnorableCheckoutExpireError(err)) {
-                throw err
-              }
-            }
-          }
-
-          const baseUrl = `${fastify.config.TRANSPORT}://${fastify.config.HOST}`
-          const successUrl = `${baseUrl}/account/?billing=success`
-          const cancelUrl = `${baseUrl}/account/?billing=cancel`
-
-          const session = await stripe.checkout.sessions.create({
-            mode: 'subscription',
-            customer: customerId,
-            allow_promotion_codes: true,
-            line_items: [
-              {
-                price: price.id,
-                quantity: 1,
-              },
-            ],
-            success_url: successUrl,
-            cancel_url: cancelUrl,
-            client_reference_id: userId,
-            subscription_data: {
-              metadata: {
-                user_id: userId,
-              },
-            },
-          })
-
-          if (!session.url) {
-            return /** @type {const} */ ({ kind: 'internalError', message: 'Checkout session missing URL.' })
-          }
-
-          return /** @type {const} */ ({ kind: 'ok', url: session.url })
+          return createCheckoutSessionForCustomer(existingCustomerId)
         },
       })
+
+      if (result.kind === 'created') {
+        const createdCustomerId = result.customerId
+        result = await withUserBillingLock({
+          pg: fastify.pg,
+          userId,
+          operation: async client => {
+            const existingSubscription = await getLatestSubscription({
+              pg: client,
+              userId,
+            })
+            const existingConflict = getSubscriptionCheckoutConflict(existingSubscription)
+            if (existingConflict) {
+              return /** @type {const} */ ({ kind: 'conflict', message: existingConflict })
+            }
+
+            const customerId = await getStripeCustomerId({
+              pg: client,
+              userId,
+            }) ?? createdCustomerId
+
+            return createCheckoutSessionForCustomer(customerId)
+          },
+        })
+      }
 
       if (result.kind === 'conflict') {
         return reply.conflict(result.message)
@@ -213,14 +256,25 @@ function getSubscriptionCheckoutConflict (existingSubscription) {
  * @param {unknown} err
  * @returns {boolean}
  */
+function isStripeResourceMissingError (err) {
+  if (!err || typeof err !== 'object') return false
+
+  const stripeErr = /** @type {{ type?: unknown, code?: unknown, raw?: { code?: unknown } }} */ (err)
+  return stripeErr.type === 'StripeInvalidRequestError' &&
+    (stripeErr.code === 'resource_missing' || stripeErr.raw?.code === 'resource_missing')
+}
+
+/**
+ * @param {unknown} err
+ * @returns {boolean}
+ */
 function isIgnorableCheckoutExpireError (err) {
   if (!err || typeof err !== 'object') return false
 
   const stripeErr = /** @type {{ type?: unknown, code?: unknown, message?: unknown, raw?: { code?: unknown, message?: unknown } }} */ (err)
   if (stripeErr.type !== 'StripeInvalidRequestError') return false
 
-  const code = stripeErr.code ?? stripeErr.raw?.code
-  if (code === 'resource_missing') return true
+  if (isStripeResourceMissingError(err)) return true
 
   const message = typeof stripeErr.message === 'string'
     ? stripeErr.message

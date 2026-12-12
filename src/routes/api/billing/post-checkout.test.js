@@ -251,6 +251,65 @@ await suite('POST /api/billing/checkout', async () => {
       assert.strictEqual(createSession.mock.callCount(), 1)
     })
 
+    await t.test('returns 409 when an open checkout session completes before it can be expired', async (t) => {
+      await enableBillingFlags(app, t)
+      const user = await createTestUser(app, t)
+      await insertStripeCustomer(app, t, { userId: user.userId })
+
+      const originalStripe = app.billing.stripe
+      t.after(() => {
+        app.billing.stripe = originalStripe
+      })
+
+      const expire = t.mock.fn(async () => {
+        throw Object.assign(new Error('This Checkout Session is not in an open state'), {
+          type: 'StripeInvalidRequestError',
+        })
+      })
+      const retrieve = t.mock.fn(async (/** @type {string} */ id) => ({
+        id,
+        status: 'complete',
+      }))
+      const createSession = t.mock.fn(async () => ({ url: 'https://checkout.stripe.com/c/pay/cs_should_not_create' }))
+
+      app.billing.stripe = /** @type {Stripe} */ (/** @type {unknown} */ ({
+        prices: {
+          list: async () => ({ data: [{ id: 'price_123' }] }),
+        },
+        subscriptions: {
+          list: () => asyncIterable([]),
+        },
+        checkout: {
+          sessions: {
+            list: async () => ({
+              data: [
+                { id: 'cs_completed_race', url: 'https://checkout.stripe.com/c/pay/cs_completed_race' },
+              ],
+            }),
+            expire,
+            retrieve,
+            create: createSession,
+          },
+        },
+      }))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/billing/checkout',
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+
+      assert.strictEqual(res.statusCode, 409)
+      const body = res.json()
+      assert.strictEqual(body.statusCode, 409)
+      assert.strictEqual(body.error, 'Conflict')
+      assert.match(body.message, /Stripe subscription already exists/)
+      assert.strictEqual(expire.mock.callCount(), 1)
+      assert.strictEqual(retrieve.mock.callCount(), 1)
+      assert.deepStrictEqual(retrieve.mock.calls[0]?.arguments, ['cs_completed_race'])
+      assert.strictEqual(createSession.mock.callCount(), 0)
+    })
+
     await t.test('creates Stripe customer with namespaced idempotency key and returns 201 URL on happy path', async (t) => {
       await enableBillingFlags(app, t)
       const user = await createTestUser(app, t)

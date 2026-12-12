@@ -38,54 +38,54 @@ import {
  * @returns {Promise<void>}
  */
 export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKey, log }) {
-  const initialUserId = await getUserIdByStripeCustomerId({
-    pg,
-    stripeCustomerId: customerId,
-  })
-
-  if (!initialUserId) {
-    return
-  }
-
-  /** @type {StripeType.Subscription | null} */
-  let subscription = null
-  let bestRank = Infinity
-
-  for await (const candidate of stripe.subscriptions.list({
-    customer: customerId,
-    status: 'all',
-    expand: ['data.latest_invoice', 'data.default_payment_method'],
-  })) {
-    if (
-      ['canceled', 'incomplete_expired'].includes(candidate.status) ||
-      !candidate.items.data.some(item => item.price.lookup_key === lookupKey)
-    ) {
-      continue
-    }
-
-    const rank = getSubscriptionRank(candidate)
-    if (rank < bestRank) {
-      subscription = candidate
-      bestRank = rank
-    }
-  }
-
   await pg.transact(async client => {
     await acquireCustomerBillingLock(client, customerId)
 
-    const userId = await getUserIdByStripeCustomerId({
+    const initialUserId = await getUserIdByStripeCustomerId({
       pg: client,
       stripeCustomerId: customerId,
     })
 
-    if (!userId) {
+    if (!initialUserId) {
       return
     }
 
-    await acquireUserBillingLock(client, userId)
+    /** @type {StripeType.Subscription | null} */
+    let subscription = null
+    let bestRank = Infinity
+
+    for await (const candidate of stripe.subscriptions.list({
+      customer: customerId,
+      status: 'all',
+      expand: ['data.latest_invoice', 'data.default_payment_method'],
+    })) {
+      if (
+        ['canceled', 'incomplete_expired'].includes(candidate.status) ||
+        !candidate.items.data.some(item => item.price.lookup_key === lookupKey)
+      ) {
+        continue
+      }
+
+      const rank = getSubscriptionRank(candidate)
+      if (rank < bestRank) {
+        subscription = candidate
+        bestRank = rank
+      }
+    }
+
+    await acquireUserBillingLock(client, initialUserId)
+
+    const verifiedUserId = await getUserIdByStripeCustomerId({
+      pg: client,
+      stripeCustomerId: customerId,
+    })
+
+    if (!verifiedUserId || verifiedUserId !== initialUserId) {
+      return
+    }
 
     if (!subscription) {
-      await cancelStaleStripeSubscription({ pg: client, userId })
+      await cancelStaleStripeSubscription({ pg: client, userId: verifiedUserId })
       return
     }
 
@@ -118,7 +118,7 @@ export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKe
     const synced = await syncStripeSubscriptionToDb({
       pg: client,
       data: {
-        userId,
+        userId: verifiedUserId,
         stripeSubscriptionId: subscription.id,
         status: subscription.status,
         planCode,
@@ -138,7 +138,7 @@ export async function syncStripeSubscription ({ stripe, pg, customerId, lookupKe
 
     if (!synced) {
       log?.warn(
-        { customerId, userId, stripeSubscriptionId: subscription.id },
+        { customerId, userId: verifiedUserId, stripeSubscriptionId: subscription.id },
         'Skipped writing live Stripe subscription because an active custom grant exists'
       )
     }

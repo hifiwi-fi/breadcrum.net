@@ -1,3 +1,4 @@
+/** @import { FastifyInstance } from 'fastify' */
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
 import { build } from '../../../../test/helper.js'
@@ -31,11 +32,12 @@ function buildStripeEventPayload (eventType, dataObject = {}) {
 /**
  * Generate a Stripe-compatible webhook signature header for the given payload.
  *
- * @param {import('fastify').FastifyInstance & { billing: { stripe: import('stripe').Stripe } }} app
+ * @param {FastifyInstance} app
  * @param {string} payload - The raw JSON payload string
  * @returns {string} The value for the stripe-signature header
  */
 function signWebhookPayload (app, payload) {
+  assert.ok(app.billing.stripe, 'Expected Stripe client to be configured')
   return app.billing.stripe.webhooks.generateTestHeaderString({
     payload,
     secret: STRIPE_WEBHOOK_SECRET,
@@ -49,7 +51,7 @@ await suite('POST /api/billing/webhook', async () => {
     await t.test('accepts valid events when billing_enabled flag is false', async () => {
       await disableBillingFlag(app)
       const payload = buildStripeEventPayload('customer.subscription.updated', { customer: 'cus_test123' })
-      const signature = signWebhookPayload(/** @type {any} */ (app), payload)
+      const signature = signWebhookPayload(app, payload)
 
       const res = await app.inject({
         method: 'POST',
@@ -112,7 +114,7 @@ await suite('POST /api/billing/webhook', async () => {
       const sendMock = t.mock.method(app.pgboss.queues.syncSubscriptionQ, 'send', async () => 'job-1')
 
       const payload = buildStripeEventPayload('customer.subscription.updated', { customer: 'cus_test123' })
-      const signature = signWebhookPayload(/** @type {any} */ (app), payload)
+      const signature = signWebhookPayload(app, payload)
 
       const res = await app.inject({
         method: 'POST',
@@ -137,7 +139,7 @@ await suite('POST /api/billing/webhook', async () => {
 
       // Event with no customer field — should still return 200 (no queue send, but not an error)
       const payload = buildStripeEventPayload('customer.subscription.updated', {})
-      const signature = signWebhookPayload(/** @type {any} */ (app), payload)
+      const signature = signWebhookPayload(app, payload)
 
       const res = await app.inject({
         method: 'POST',
@@ -161,7 +163,7 @@ await suite('POST /api/billing/webhook', async () => {
 
       // An event type not in allowedEvents — handler still returns 200 without enqueuing
       const payload = buildStripeEventPayload('charge.succeeded', { customer: 'cus_test123' })
-      const signature = signWebhookPayload(/** @type {any} */ (app), payload)
+      const signature = signWebhookPayload(app, payload)
 
       const res = await app.inject({
         method: 'POST',
@@ -187,7 +189,7 @@ await suite('POST /api/billing/webhook', async () => {
         customer: 'cus_test456',
         payment_status: 'paid',
       })
-      const signature = signWebhookPayload(/** @type {any} */ (app), payload)
+      const signature = signWebhookPayload(app, payload)
 
       const res = await app.inject({
         method: 'POST',
