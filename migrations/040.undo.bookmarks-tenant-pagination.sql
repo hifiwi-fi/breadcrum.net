@@ -1,0 +1,1 @@
+drop index concurrently idx_bookmarks_owner_created_at;
