@@ -195,6 +195,56 @@ export async function fullSite (t) {
     assert.ok(files.includes(webmanifest.icons[0].src.slice(1)))
   })
 
+  await t.test('worker writes cannot recreate the precache after opt-out', async () => {
+    const optIn = 'breadcrum-static-pwa-opt-in'
+    const cacheLock = 'breadcrum-static-pwa:cache'
+    const cacheNames = new Set([optIn])
+    const writeStarted = Promise.withResolvers()
+    const finishWrite = Promise.withResolvers()
+    let pending = Promise.resolve()
+    let cacheOpens = 0
+    const locks = {
+      /** @param {string} name @param {() => Promise<void>} callback */
+      request (name, callback) {
+        assert.equal(name, cacheLock)
+        const next = pending.then(callback)
+        pending = next.catch(() => {})
+        return next
+      },
+    }
+    /** @type {{ data: { type: string }, waitUntil: (promise: Promise<void>) => void }} */
+    const message = { data: { type: 'ENSURE_PRECACHE' }, waitUntil: () => {} }
+    /** @type {((event: typeof message) => void) | undefined} */
+    let restore
+    runInNewContext(await build.readOutput('service-worker.js'), {
+      /** @param {string} name @param {(event: typeof message) => void} listener */
+      addEventListener (name, listener) { if (name === 'message') restore = listener },
+      navigator: { locks },
+      caches: {
+        has: async (/** @type {string} */ name) => cacheNames.has(name),
+        open: async (/** @type {string} */ name) => {
+          cacheOpens++
+          cacheNames.add(name)
+          return { addAll: async () => { writeStarted.resolve(undefined); await finishWrite.promise } }
+        },
+      },
+      AbortSignal,
+      Request: class {},
+    }, { timeout: 1000 })
+    assert.ok(restore)
+    const firstRestore = Promise.withResolvers()
+    restore({ ...message, waitUntil: promise => firstRestore.resolve(promise) })
+    await writeStarted.promise
+
+    const revoked = locks.request(cacheLock, async () => { cacheNames.clear() })
+    const lateRestore = Promise.withResolvers()
+    restore({ ...message, waitUntil: promise => lateRestore.resolve(promise) })
+    finishWrite.resolve(undefined)
+    await Promise.all([firstRestore.promise, revoked, lateRestore.promise])
+    assert.deepEqual([...cacheNames], [])
+    assert.equal(cacheOpens, 1)
+  })
+
   await t.test('watch builds emit a cleanup-only service worker', async () => {
     const dest = await mkdtemp(join(tmpdir(), 'breadcrum-watch-'))
     const watcher = new DomStack(join(process.cwd(), 'src', 'client'), dest)
@@ -204,12 +254,13 @@ export async function fullSite (t) {
       assert.equal(results.domstackManifest, undefined)
       /** @type {Map<string, (event: { waitUntil: (promise: Promise<unknown>) => void }) => void>} */
       const listeners = new Map()
-      const cacheNames = new Set(['breadcrum-static-pwa-precache-old', 'unrelated-cache'])
+      const cacheNames = new Set(['breadcrum-static-pwa-opt-in', 'breadcrum-static-pwa-precache-old', 'unrelated-cache'])
       let unregistered = false
       runInNewContext(await readFile(join(dest, 'service-worker.js'), 'utf8'), {
         /** @param {string} name @param {(event: { waitUntil: (promise: Promise<unknown>) => void }) => void} listener */
         addEventListener (name, listener) { listeners.set(name, listener) },
         caches: { keys: async () => [...cacheNames], delete: (/** @type {string} */ name) => cacheNames.delete(name) },
+        navigator: {},
         registration: { unregister: async () => { unregistered = true } },
       }, { timeout: 1000 })
       assert.deepEqual([...listeners.keys()], ['install', 'activate'])

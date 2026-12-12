@@ -2,7 +2,7 @@
 /* global __BREADCRUM_SERVICE_WORKER_POLICY__:readonly */
 
 /** @import { BreadcrumPrecacheEntry } from './globals/service-worker/service-worker-settings.js' */
-import { cachePrefix, isPwaCache } from './globals/service-worker/service-worker-settings.js'
+import { cachePrefix, isPwaCache, pwaCacheLock, pwaOptInCache } from './globals/service-worker/service-worker-settings.js'
 
 const worker = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (globalThis))
 const policy = typeof __BREADCRUM_SERVICE_WORKER_POLICY__ === 'undefined'
@@ -11,45 +11,72 @@ const policy = typeof __BREADCRUM_SERVICE_WORKER_POLICY__ === 'undefined'
 
 if (policy) {
   const precacheName = `${cachePrefix}-precache-${policy.version}`
+  const precachedUrls = new Set(policy.precacheEntries.map(entry => entry.url))
 
   worker.addEventListener('install', event => {
-    event.waitUntil(precache(policy.precacheEntries, precacheName))
+    event.waitUntil(navigator.locks.request(pwaCacheLock, async () => {
+      if (!await caches.has(pwaOptInCache)) throw new Error('Offline PWA is not enabled')
+      await precache(policy.precacheEntries, precacheName)
+    }))
   })
 
   worker.addEventListener('activate', event => {
-    event.waitUntil(activatePrecache(precacheName))
+    event.waitUntil(navigator.locks.request(pwaCacheLock, async () => {
+      if (await caches.has(pwaOptInCache)) await activatePrecache(precacheName)
+    }))
   })
 
   worker.addEventListener('fetch', event => {
-    if (!shouldHandleRequest(event.request)) return
+    const { request } = event
+    const url = new URL(request.url)
+    if (!shouldHandleRequest(request, url)) return
 
-    event.respondWith(handleFetch(event.request, policy.offlineFallbackUrl, precacheName))
+    const cacheUrls = possibleCacheUrls(url, request.mode === 'navigate').filter(path => precachedUrls.has(path))
+    if (cacheUrls.length === 0 && request.mode !== 'navigate') return
+
+    event.respondWith(handleFetch(request, cacheUrls, policy.offlineFallbackUrl, precacheName))
   })
 
   worker.addEventListener('message', event => {
-    if (event.data?.type === 'SKIP_WAITING') {
-      event.waitUntil(worker.skipWaiting())
-      return
-    }
-
-    if (event.data?.type === 'RESET_SERVICE_WORKER') {
-      event.waitUntil(resetServiceWorker())
+    if (event.data?.type === 'SKIP_WAITING') event.waitUntil(worker.skipWaiting())
+    // A controlled tab can re-register this worker without a new install.
+    if (event.data?.type === 'ENSURE_PRECACHE') {
+      event.waitUntil(ensurePrecache(policy.precacheEntries, precacheName))
     }
   })
 } else {
-  worker.addEventListener('install', () => {
-    worker.skipWaiting()
+  worker.addEventListener('install', event => {
+    event.waitUntil(worker.skipWaiting())
   })
 
   worker.addEventListener('activate', event => {
-    event.waitUntil(resetServiceWorker().then(() => worker.registration.unregister()))
+    event.waitUntil((async () => {
+      if (navigator.locks) await navigator.locks.request(pwaCacheLock, resetServiceWorker)
+      else await resetServiceWorker()
+      await worker.registration.unregister()
+    })())
   })
 }
 
 /** @param {BreadcrumPrecacheEntry[]} entries @param {string} cacheName */
 async function precache (entries, cacheName) {
+  const existed = await caches.has(cacheName)
   const cache = await caches.open(cacheName)
-  await cache.addAll(entries.map(toRequest))
+  try {
+    const signal = AbortSignal.timeout(30_000)
+    await cache.addAll(entries.map(entry => toRequest(entry, signal)))
+  } catch (err) {
+    // The cache might be shared with the active worker if only worker code changed.
+    if (!existed) await caches.delete(cacheName)
+    throw err
+  }
+}
+
+/** @param {BreadcrumPrecacheEntry[]} entries @param {string} cacheName */
+function ensurePrecache (entries, cacheName) {
+  return navigator.locks.request(pwaCacheLock, async () => {
+    if (await caches.has(pwaOptInCache) && !await caches.has(cacheName)) await precache(entries, cacheName)
+  })
 }
 
 /** @param {string} currentCacheName */
@@ -64,9 +91,9 @@ async function activatePrecache (currentCacheName) {
   await worker.clients.claim()
 }
 
-/** @param {Request} request @param {string} offlineFallbackUrl @param {string} cacheName */
-async function handleFetch (request, offlineFallbackUrl, cacheName) {
-  const cachedResponse = await matchPrecache(cacheName, request)
+/** @param {Request} request @param {string[]} cacheUrls @param {string} offlineFallbackUrl @param {string} cacheName */
+async function handleFetch (request, cacheUrls, offlineFallbackUrl, cacheName) {
+  const cachedResponse = await matchPrecache(cacheName, cacheUrls)
 
   if (cachedResponse) return cachedResponse
 
@@ -74,43 +101,41 @@ async function handleFetch (request, offlineFallbackUrl, cacheName) {
     return await fetch(request)
   } catch (err) {
     if (request.mode === 'navigate') {
-      const fallbackResponse = await caches.match(offlineFallbackUrl, { cacheName })
+      const fallbackResponse = await matchPrecache(cacheName, [offlineFallbackUrl])
       if (fallbackResponse) return fallbackResponse
-
-      return new Response('<!doctype html><title>Offline</title><h1>Offline</h1><p>This page is not available offline.</p>', {
-        headers: { 'content-type': 'text/html; charset=utf-8' },
-        status: 503,
-        statusText: 'Service Unavailable',
-      })
     }
 
     throw err
   }
 }
 
-/** @param {string} cacheName @param {Request} request */
-async function matchPrecache (cacheName, request) {
-  for (const url of possibleCacheUrls(request)) {
-    const response = await caches.match(url, { cacheName })
-    if (response) return response
+/** @param {string} cacheName @param {string[]} urls */
+async function matchPrecache (cacheName, urls) {
+  try {
+    for (const url of urls) {
+      const response = await caches.match(url, { cacheName })
+      if (response) return response
+    }
+  } catch (err) {
+    console.warn('Failed to read the static PWA cache:', err)
   }
-
   return undefined
 }
 
-/** @param {Request} request */
-function possibleCacheUrls (request) {
-  const url = new URL(request.url)
-  removeIgnoredSearchParams(url)
+/** @param {URL} url @param {boolean} navigation */
+function possibleCacheUrls (url, navigation) {
+  if (navigation) removeIgnoredSearchParams(url)
 
-  const urls = [url.pathname + url.search]
+  const { pathname, search } = url
+  if (!navigation) return [pathname + search]
 
-  if (request.mode === 'navigate') {
-    if (url.pathname.endsWith('/index.html')) urls.push(url.pathname.slice(0, -'index.html'.length) + url.search)
-    if (!url.pathname.endsWith('/')) urls.push(`${url.pathname}/${url.search}`)
-    if (url.pathname.endsWith('/')) urls.push(`${url.pathname}index.html${url.search}`)
-  }
+  const paths = [pathname]
+  if (pathname.endsWith('/index.html')) paths.push(pathname.slice(0, -'index.html'.length))
+  else if (pathname.endsWith('/')) paths.push(`${pathname}index.html`)
+  else paths.push(`${pathname}/`)
 
+  // Only manifest-listed pages can be matched. The browser retains the original URL.
+  const urls = search ? [...paths.map(path => path + search), ...paths] : paths
   return urls
 }
 
@@ -123,11 +148,11 @@ function removeIgnoredSearchParams (url) {
   }
 }
 
-/** @param {Request} request */
-function shouldHandleRequest (request) {
-  const url = new URL(request.url)
+/** @param {Request} request @param {URL} url */
+function shouldHandleRequest (request, url) {
   if (request.method !== 'GET' || request.headers.has('range')) return false
   if (url.origin !== worker.location.origin) return false
+  if (url.pathname === '/service-worker.js' || url.searchParams.has('reset-sw')) return false
   if (isNetworkOnlyPath(url.pathname)) return false
   return true
 }
@@ -141,6 +166,7 @@ function isNetworkOnlyPath (pathname) {
 }
 
 async function resetServiceWorker () {
+  await caches.delete(pwaOptInCache)
   const cacheNames = await caches.keys()
   await Promise.all(
     cacheNames
@@ -149,12 +175,13 @@ async function resetServiceWorker () {
   )
 }
 
-/** @param {BreadcrumPrecacheEntry} entry */
-function toRequest (entry) {
+/** @param {BreadcrumPrecacheEntry} entry @param {AbortSignal} signal */
+function toRequest (entry, signal) {
   return new Request(entry.url, {
     cache: 'reload',
     credentials: 'omit',
     redirect: 'error',
+    signal,
     ...(entry.integrity ? { integrity: entry.integrity } : {}),
   })
 }

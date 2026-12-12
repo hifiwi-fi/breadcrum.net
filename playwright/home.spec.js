@@ -13,6 +13,11 @@ test('homepage serves referral links with a clean canonical URL', async ({ page,
 })
 
 test('the static PWA loads offline without caching API or admin responses', async ({ page, baseURL, context }) => {
+  await page.addInitScript(() => {
+    if (!window.localStorage.getItem('breadcrum:offline-pwa')) {
+      window.localStorage.setItem('breadcrum:offline-pwa', 'enabled')
+    }
+  })
   const response = await page.goto('/')
   expect(response?.status()).toBe(200)
 
@@ -37,8 +42,11 @@ test('the static PWA loads offline without caching API or admin responses', asyn
   expect(cacheUrls.filter(path => /^\/(api|admin|blog)(\/|$)/.test(path))).toEqual([])
 
   await context.setOffline(true)
-  await page.reload()
+  await page.goto('/index.html?utm_source=pwa-test')
   await expect(page.getByRole('heading', { level: 1, name: 'Breadcrum' })).toBeVisible()
+  const shareTarget = await page.goto('/bookmarks/add?jump=close')
+  expect(shareTarget?.fromServiceWorker()).toBe(true)
+  expect(await shareTarget?.text()).toContain('Add/Edit Bookmark')
   await page.goto('/not-in-the-cache/')
   await expect(page.getByText('This page is not available offline.')).toBeVisible()
   for (const path of ['/api/', '/admin/']) {

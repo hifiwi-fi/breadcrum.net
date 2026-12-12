@@ -1,185 +1,155 @@
 /// <reference lib="dom" />
 
+import { signal } from '@preact/signals'
+import { readPwaPreference, pwaPreference } from './pwa-preference.js'
 import {
   isPwaCache,
+  pwaCacheLock,
+  pwaOptInCache,
+  pwaRegistrationLock,
   serviceWorkerScope,
   serviceWorkerUrl,
 } from './service-worker/service-worker-settings.js'
 
 const manifestEnabled = process.env['DOMSTACK_MANIFEST_ENABLED'] === 'true'
 const updateCheckInterval = 5 * 60 * 1000
+const updateAvailable = signal(false)
+export const pwaUpdateAvailable = /** @type {Readonly<typeof updateAvailable>} */ (updateAvailable)
 
-/** @type {ServiceWorkerRegistration | null} */
-let latestRegistration = null
-let updateDismissed = false
-let reloadPending = false
-let reloadOnControllerChange = false
+/** @type {ServiceWorkerRegistration | undefined} */
+let registration
+/** @type {ServiceWorker | null | undefined} */
+let dismissedWorker
+/** @type {ServiceWorker | null | undefined} */
+let acceptedWorker
 let lastUpdateCheck = 0
+let requestedEnabled = false
 
 /** Register the service worker and wire the browser-side PWA lifecycle. */
 export async function initializePwa () {
-  if (!('serviceWorker' in navigator)) return
+  if (!('serviceWorker' in navigator) || !navigator.locks) return
 
-  setupUpdateActions()
-
-  if (new URLSearchParams(window.location.search).has('reset-sw')) {
-    await resetPwaState({ reload: true })
+  const url = new URL(window.location.href)
+  const resetRequested = url.searchParams.has('reset-sw')
+  if (resetRequested || !manifestEnabled) {
+    await navigator.locks.request(pwaRegistrationLock, resetPwaState)
+    if (resetRequested) {
+      url.searchParams.delete('reset-sw')
+      window.location.replace(url.toString())
+    }
     return
   }
 
-  if (!manifestEnabled) {
-    await resetPwaState({ reload: false })
-    return
-  }
+  pwaPreference.subscribe(value => {
+    requestedEnabled = value === 'enabled'
+    syncPwa()
+  })
 
-  try {
-    const registration = await navigator.serviceWorker.register(serviceWorkerUrl, {
-      scope: serviceWorkerScope,
-      updateViaCache: 'none',
-    })
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (requestedEnabled && acceptedWorker && navigator.serviceWorker.controller === acceptedWorker) {
+      acceptedWorker = null
+      window.location.reload()
+      return
+    }
+    if (registration?.waiting !== acceptedWorker) acceptedWorker = null
+    refreshUpdateNotice()
+  })
+  refreshUpdateNotice()
 
-    latestRegistration = registration
-    observeRegistration(registration)
-    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange)
-
-    await checkForUpdates(registration)
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        checkForUpdates(registration).catch(err => {
-          console.error('Service worker update check failed:', err)
-        })
-      }
-    })
-
-    window.addEventListener('online', () => {
-      checkForUpdates(registration, { force: true }).catch(err => {
-        console.error('Service worker update check failed:', err)
-      })
-    })
-  } catch (err) {
-    console.error('Service worker registration failed:', err)
-  }
-}
-
-/**
- * Observe browser service worker update states and surface waiting workers to the UI.
- *
- * @param {ServiceWorkerRegistration} registration
- */
-function observeRegistration (registration) {
-  if (registration.waiting && navigator.serviceWorker.controller) {
-    notifyUpdateAvailable()
-  }
-
-  registration.addEventListener('updatefound', () => {
-    const installingWorker = registration.installing
-    if (!installingWorker) return
-
-    installingWorker.addEventListener('statechange', () => {
-      if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-        notifyUpdateAvailable()
-      }
-    })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkForUpdates()
+  })
+  window.addEventListener('online', () => {
+    if (!requestedEnabled) return
+    registration?.active?.postMessage({ type: 'ENSURE_PRECACHE' })
+    checkForUpdates({ force: true })
   })
 }
 
-/**
- * Ask the browser to look for an updated service worker bundle.
- *
- * @param {ServiceWorkerRegistration} registration
- * @param {{ force?: boolean }} [options]
- */
-async function checkForUpdates (registration, options = {}) {
+function syncPwa () {
+  return navigator.locks.request(pwaRegistrationLock, async () => {
+    // Another tab may have changed the preference while this tab waited.
+    if (readPwaPreference() !== 'enabled') {
+      registration = undefined
+      dismissedWorker = acceptedWorker = null
+      lastUpdateCheck = 0
+      refreshUpdateNotice()
+      await resetPwaState()
+      return
+    }
+
+    // The worker can read this opt-in marker, but cannot read localStorage.
+    await navigator.locks.request(pwaCacheLock, async () => {
+      await caches.open(pwaOptInCache)
+    })
+    const activeRegistration = await navigator.serviceWorker.register(serviceWorkerUrl, {
+      scope: serviceWorkerScope,
+      updateViaCache: 'none',
+    })
+    registration = activeRegistration
+    if (requestedEnabled && navigator.onLine) activeRegistration.active?.postMessage({ type: 'ENSURE_PRECACHE' })
+    observeInstallingWorker(activeRegistration.installing)
+    activeRegistration.addEventListener('updatefound', () => observeInstallingWorker(activeRegistration.installing))
+    refreshUpdateNotice()
+    checkForUpdates()
+  }).catch(err => {
+    console.error('Failed to apply the offline PWA setting:', err)
+  })
+}
+
+/** @param {ServiceWorker | null | undefined} worker */
+function observeInstallingWorker (worker) {
+  worker?.addEventListener('statechange', refreshUpdateNotice)
+}
+
+function refreshUpdateNotice () {
+  const waiting = registration?.waiting
+  updateAvailable.value = Boolean(requestedEnabled && navigator.serviceWorker.controller && waiting && waiting !== dismissedWorker)
+}
+
+/** @param {{ force?: boolean }} [options] */
+async function checkForUpdates ({ force = false } = {}) {
+  if (!requestedEnabled || !registration || !navigator.onLine) return
   const now = Date.now()
-  if (!options.force && now - lastUpdateCheck < updateCheckInterval) return
+  if (!force && now - lastUpdateCheck < updateCheckInterval) return
+  lastUpdateCheck = now
 
   try {
     await registration.update()
-    lastUpdateCheck = Date.now()
-
-    if (registration.waiting && navigator.serviceWorker.controller) {
-      notifyUpdateAvailable()
-    }
+    refreshUpdateNotice()
   } catch (err) {
-    lastUpdateCheck = 0
     console.error('Service worker update check failed:', err)
   }
 }
 
-/** Listen for update actions from the header notice and low-risk page lifecycle moments. */
-function setupUpdateActions () {
-  window.addEventListener('breadcrum:pwa-apply-update', () => {
-    applyUpdate().catch(err => {
-      console.error('Service worker update apply failed:', err)
-    })
-  })
+/** Apply a waiting worker only after the user accepts the update. */
+export function applyPwaUpdate () {
+  const waiting = registration?.waiting
+  if (!requestedEnabled || !waiting || waiting === acceptedWorker) return
 
-  window.addEventListener('breadcrum:pwa-dismiss-update', () => {
-    updateDismissed = true
-    clearUpdateNotice()
-  })
-}
-
-/** Apply a waiting worker update. */
-async function applyUpdate () {
-  const registration = latestRegistration ?? await navigator.serviceWorker.ready
-  if (!registration.waiting) return
-
-  reloadOnControllerChange = true
-  registration.waiting.postMessage({ type: 'SKIP_WAITING' })
-}
-
-/** Reload after the browser switches this page to a newly activated worker. */
-function handleControllerChange () {
-  if (!reloadOnControllerChange) return
-  reloadForUpdate()
-}
-
-/** Reload once for an accepted PWA update. */
-function reloadForUpdate () {
-  if (reloadPending) return
-  reloadPending = true
-  window.location.reload()
-}
-
-/** Show the header update notice unless the user dismissed updates this session. */
-function notifyUpdateAvailable () {
-  if (updateDismissed) return
-
-  window.dispatchEvent(new CustomEvent('breadcrum:pwa-update-available', {
-    detail: { kind: 'worker' },
-  }))
-}
-
-/** Clear the header update notice. */
-function clearUpdateNotice () {
-  window.dispatchEvent(new CustomEvent('breadcrum:pwa-update-cleared'))
-}
-
-/**
- * Unregister Breadcrum service workers and delete Breadcrum-owned caches.
- *
- * @param {{ reload: boolean }} options
- */
-async function resetPwaState ({ reload }) {
   try {
-    const registrations = await navigator.serviceWorker.getRegistrations()
-    await Promise.all(registrations
-      .filter(registration => registration.scope === new URL(serviceWorkerScope, window.location.href).href)
-      .map(registration => registration.unregister()))
-
-    if ('caches' in window) {
-      const cacheNames = await caches.keys()
-      await Promise.all(cacheNames.filter(isPwaCache).map(cacheName => caches.delete(cacheName)))
-    }
+    waiting.postMessage({ type: 'SKIP_WAITING' })
+    acceptedWorker = waiting
   } catch (err) {
-    console.error('Service worker reset failed:', err)
+    console.error('Service worker update apply failed:', err)
+  }
+}
+
+export function dismissPwaUpdate () {
+  dismissedWorker = registration?.waiting
+  refreshUpdateNotice()
+}
+
+/** Unregister the root worker and remove only Breadcrum's caches. */
+async function resetPwaState () {
+  const registration = await navigator.serviceWorker.getRegistration(serviceWorkerScope)
+  if (registration?.scope === new URL(serviceWorkerScope, window.location.href).href) {
+    await registration.unregister()
   }
 
-  if (reload) {
-    const url = new URL(window.location.href)
-    url.searchParams.delete('reset-sw')
-    window.location.replace(url.toString())
-  }
+  await navigator.locks.request(pwaCacheLock, async () => {
+    await caches.delete(pwaOptInCache)
+    const cacheNames = await caches.keys()
+    await Promise.all(cacheNames.filter(isPwaCache).map(cacheName => caches.delete(cacheName)))
+  })
 }

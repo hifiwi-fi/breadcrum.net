@@ -40,11 +40,13 @@ const excludedRelnamePrefixes = [
  * @param {DomstackManifestEntry<{ precache?: boolean, offline?: boolean }>} entry
  */
 export function shouldIncludePwaOutput (entry) {
-  if (!entry || typeof entry.url !== 'string') return false
   if (typeof entry.revision !== 'string') return false
   if (entry.kind === 'metadata' || entry.kind === 'sourcemap' || entry.kind === 'service-worker') return false
 
-  const url = new URL(entry.url, 'https://breadcrum.invalid')
+  // The worker only ever precaches origin-relative build outputs.
+  const origin = 'https://breadcrum.invalid'
+  const url = new URL(entry.url, origin)
+  if (url.origin !== origin || !entry.url.startsWith('/') || entry.url.startsWith('//')) return false
   const pathname = url.pathname
 
   if (pathname.endsWith('.map')) return false

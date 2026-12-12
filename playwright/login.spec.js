@@ -1,7 +1,9 @@
+/// <reference lib="dom" />
+
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
-test('signs in with a password and ends the browser session on logout', async ({ page, request }) => {
+test('signs in, manages the offline PWA preference, and logs out', async ({ page, request }) => {
   const username = `e2e-${randomUUID().slice(0, 8)}`
   const password = randomUUID()
   // The separate request context creates a real account without signing the browser in.
@@ -28,6 +30,38 @@ test('signs in with a password and ends the browser session on logout', async ({
   const user = await page.request.get('/api/user')
   expect(user.status()).toBe(200)
   expect(await user.json()).toMatchObject({ username })
+
+  await page.goto('/account/')
+  const offlinePwa = page.getByLabel('Offline PWA', { exact: true })
+  await expect(offlinePwa).toHaveValue('default')
+  expect(await page.evaluate(() => navigator.serviceWorker.getRegistration().then(Boolean))).toBe(false)
+
+  await offlinePwa.selectOption('enabled')
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+  await expect.poll(() => page.evaluate(async () => (await window.caches.keys()).filter(name => name.startsWith('breadcrum-static-pwa-precache-')))).toHaveLength(1)
+
+  await offlinePwa.selectOption('disabled')
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(Boolean))).toBe(false)
+  await expect.poll(() => page.evaluate(() => window.caches.keys())).toEqual([])
+  await offlinePwa.selectOption('enabled')
+  await expect.poll(() => page.evaluate(async () => (await window.caches.keys()).filter(name => name.startsWith('breadcrum-static-pwa-precache-')))).toHaveLength(1)
+  await offlinePwa.selectOption('disabled')
+  await expect.poll(() => page.evaluate(() => window.caches.keys())).toEqual([])
+  await page.evaluate(() => {
+    const state = JSON.parse(window.localStorage.getItem('breadcrum') ?? '{}')
+    window.localStorage.setItem('breadcrum', JSON.stringify({ ...state, offlinePwa: 'enabled', starred: true }))
+  })
+  await page.reload()
+  await expect(offlinePwa).toHaveValue('disabled')
+  expect(await page.evaluate(() => navigator.serviceWorker.getRegistration().then(Boolean))).toBe(false)
+
+  await offlinePwa.selectOption('enabled')
+  await expect.poll(() => page.evaluate(async () => (await window.caches.keys()).filter(name => name.startsWith('breadcrum-static-pwa-precache-')))).toHaveLength(1)
+  await offlinePwa.selectOption('default')
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(Boolean))).toBe(false)
+  await expect.poll(() => page.evaluate(() => window.caches.keys())).toEqual([])
+  await page.reload()
+  await expect(offlinePwa).toHaveValue('default')
 
   await page.getByRole('link', { name: 'logout', exact: true }).click()
   await expect(page).toHaveURL('/')
