@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import envSchema from 'env-schema'
 import { schemaForRole } from './env-schema.js'
 import { assertRole, parseRoleFromEnvironment } from './role.js'
+import { assertWorktreeDatabase } from './worktree-database.js'
 
 export const dotEnvPath = fileURLToPath(new URL('../../.env', import.meta.url))
 
@@ -18,6 +19,7 @@ export const dotEnvPath = fileURLToPath(new URL('../../.env', import.meta.url))
  * @param {object} [options]
  * @param {string | false | undefined} [options.dotEnvPath]
  * @param {NodeJS.ProcessEnv | undefined} [options.processEnv]
+ * @param {'app' | 'migration' | undefined} [options.databaseCommand] - Check database isolation before starting a local command.
  * @returns {NodeJS.ProcessEnv}
  */
 export function loadEnvironment (options = {}) {
@@ -30,7 +32,9 @@ export function loadEnvironment (options = {}) {
       if (!(err instanceof Error && 'code' in err && err.code === 'ENOENT')) throw err
     }
   }
-  return { ...local, ...(options.processEnv ?? process.env) }
+  const inherited = options.processEnv ?? process.env
+  if (envPath !== false && options.databaseCommand) assertWorktreeDatabase(envPath, local, inherited, options.databaseCommand)
+  return { ...local, ...inherited }
 }
 
 /**
@@ -43,7 +47,7 @@ export function loadEnvironment (options = {}) {
  * @returns {RuntimeConfig}
  */
 export function loadRuntimeConfig (options = {}) {
-  const environment = loadEnvironment(options)
+  const environment = loadEnvironment({ ...options, databaseCommand: 'app' })
   const role = parseRoleFromEnvironment(environment)
   return loadConfig(role, { ...options, dotEnvPath: false, processEnv: environment })
 }
@@ -53,6 +57,7 @@ export function loadRuntimeConfig (options = {}) {
  * Explicit data is reserved for test/application-factory overrides.
  * @param {Role} role
  * @param {object} [options]
+ * @param {'app' | undefined} [options.databaseCommand]
  * @param {Partial<RuntimeConfig> | undefined} [options.envData]
  * @param {string | false | undefined} [options.dotEnvPath]
  * @param {NodeJS.ProcessEnv | undefined} [options.processEnv]
@@ -60,7 +65,8 @@ export function loadRuntimeConfig (options = {}) {
  */
 export function loadConfig (role, options = {}) {
   assertRole(role)
-  const data = { ...loadEnvironment(options), ...options.envData, APP_ROLE: role }
+  const databaseCommand = options.envData?.DATABASE_URL ? undefined : options.databaseCommand
+  const data = { ...loadEnvironment({ ...options, databaseCommand }), ...options.envData, APP_ROLE: role }
   parseRoleFromEnvironment(data)
   /** @type {RuntimeConfig} */
   const config = envSchema({
