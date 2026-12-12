@@ -29,6 +29,8 @@ import { getOrCreateDefaultFeed } from '../feeds/default-feed-query.js'
  * @param {string} params.type - The type of the episode.
  * @param {MediumTypes} params.medium - The medium of the episode (e.g., audio, video).
  * @param {string} params.url - The URL of the episode.
+ * @param {AbortSignal | undefined} [params.signal]
+ * @param {boolean} [params.inTransaction] Whether the caller owns the transaction.
  * @returns {Promise<CreatedEpisode>} A promise that resolves to the newly created episode object, including its ID, type, medium, podcast feed ID, and URL.
  */
 export async function createEpisode ({
@@ -38,8 +40,11 @@ export async function createEpisode ({
   type,
   medium,
   url,
+  signal,
+  inTransaction = false,
 }) {
-  const defaultFeedId = await getOrCreateDefaultFeed({ client, userId })
+  const defaultFeedId = await getOrCreateDefaultFeed({ client, userId, signal, inTransaction })
+  signal?.throwIfAborted()
 
   const createEpisodeQuery = SQL`
           INSERT INTO episodes (owner_id, podcast_feed_id, bookmark_id, type, medium, url)

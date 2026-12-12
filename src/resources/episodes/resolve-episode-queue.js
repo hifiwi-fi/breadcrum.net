@@ -5,6 +5,7 @@
  * @import { Queue } from 'pg-boss'
  */
 
+import { createHash } from 'node:crypto'
 import { defaultQueueOptions } from '../pgboss/default-job-options.js'
 
 /**
@@ -17,11 +18,22 @@ import { defaultQueueOptions } from '../pgboss/default-job-options.js'
  *   url: string
  *   medium: MediumTypes
  *   parentRequestId?: string | undefined
+ *   fromFollowedSource?: boolean | undefined
+ *   followedUpcomingReschedules?: number
  * }} ResolveEpisodeData
  */
 
 export const resolveEpisodeQName = 'resolveEpisode'
 export const resolveEpisodeJobName = 'resolve-episode'
+
+export const maxFollowedUpcomingReschedules = 3
+
+/** @param {string} episodeId @param {number} hop */
+export function followedUpcomingJobId (episodeId, hop) {
+  // pg-boss deduplicates explicit IDs even if a retry runs after the successor starts.
+  const hex = createHash('sha256').update(`following:upcoming:${episodeId}:${hop}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
 
 /**
  * Retry settings for YouTube jobs with exponential backoff up to 1 hour.

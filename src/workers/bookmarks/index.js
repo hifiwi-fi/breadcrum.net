@@ -6,6 +6,7 @@
  * @import { ExtractMetaMeta } from '@breadcrum/extract-meta'
  * @import { ReadabilityParseResult } from '../archives/extract-archive.js'
  * @import { CreatedEpisode } from '#resources/episodes/episode-query-create.js'
+ * @import { SendOptions } from 'pg-boss'
  */
 
 import SQL from '@nearform/sql'
@@ -13,14 +14,16 @@ import { createDocumentFromHtml } from '#resources/archives/create-document-from
 import { isYouTubeUrl } from '@bret/is-youtube-url'
 import { putTagsQuery } from '#resources/tags/put-tags-query.js'
 import { createEpisode } from '#resources/episodes/episode-query-create.js'
+import { createScheduledEpisode } from '#resources/episodes/create-scheduled-episode.js'
 import { createArchive } from '#resources/archives/archive-query-create.js'
 import { getYTDLPDiscoveryMetadata } from '#resources/episodes/yt-dlp-api-client.js'
+import { fetchPublicDocument } from '#resources/sources/safe-fetch.js'
 import { youtubeRetryOptions } from '#resources/episodes/resolve-episode-queue.js'
 
 import { fetchHTML } from '../archives/fetch-html.js'
 import { getSiteMetadata } from '../archives/get-site-metadata.js'
 import { extractArchive } from '../archives/extract-archive.js'
-import { upcomingCheck } from '../episodes/handle-upcoming.js'
+import { followedUpcomingStartAfter, upcomingCheck } from '../episodes/handle-upcoming.js'
 import { finalizeEpisode, finalizeEpisodeError } from '../episodes/finaize-episode.js'
 import { resolveEpisodeEmbed } from '../episodes/resolve-embed.js'
 import { finalizeArchive } from '../archives/finalize-archive.js'
@@ -37,6 +40,8 @@ export function makeBookmarkPgBossP ({ fastify }) {
   /** @type {WorkHandler<ResolveBookmarkData>} */
   return async function bookmarkPgBossP (jobs) {
     for (const job of jobs) {
+      const { signal } = job
+      signal.throwIfAborted()
       const {
         userId,
         bookmarkId,
@@ -46,10 +51,41 @@ export function makeBookmarkPgBossP ({ fastify }) {
         resolveEpisode,
         userProvidedMeta,
         parentRequestId,
+        fromFollowedSource,
       } = job.data
+
+      if (fromFollowedSource && !fastify.config.SOURCE_RESOLVER_EGRESS_RESTRICTED) {
+        throw new Error('Cannot resolve a feed entry without restricted resolver egress')
+      }
 
       const log = logger.child({ jobId: job.id, parentRequestId })
       const pg = fastify.pg
+      const episodeJobData = {
+        userId,
+        bookmarkTitle: userProvidedMeta.title,
+        url,
+        medium: /** @type {const} */ ('video'),
+        parentRequestId,
+        fromFollowedSource,
+      }
+      const createBookmarkEpisode = () => createEpisode({
+        client: pg,
+        userId,
+        bookmarkId,
+        type: 'redirect',
+        medium: episodeJobData.medium,
+        url,
+        signal,
+      })
+      /** @param {SendOptions} options */
+      const scheduleFollowedEpisode = options => createScheduledEpisode({
+        pg, queue: fastify.pgboss.queues.resolveEpisodeQ, bookmarkId, data: episodeJobData, options, signal,
+      })
+      /** @param {string} episodeId @param {SendOptions} options */
+      const enqueueManualEpisode = (episodeId, options) => {
+        signal.throwIfAborted()
+        return fastify.pgboss.queues.resolveEpisodeQ.send({ data: { ...episodeJobData, episodeId }, options })
+      }
 
       const jobStartTime = performance.now()
       // Get full job metadata to access retry count
@@ -91,8 +127,11 @@ export function makeBookmarkPgBossP ({ fastify }) {
             cache: fastify.ytdlpCache,
             maxRetries: isYouTube ? 3 : 0,
             parentRequestId,
+            fromFollowedSource,
+            signal,
           })
         } catch (err) {
+          signal.throwIfAborted()
           log.warn(err, 'getYTDLPMetadata threw during bookmark resolve')
           log.warn(
             {
@@ -110,40 +149,28 @@ export function makeBookmarkPgBossP ({ fastify }) {
             log.info('YouTube URL failed after retries, scheduling delayed episode job')
 
             try {
-              const episodeEntity = await createEpisode({
-                client: pg,
-                userId,
-                bookmarkId,
-                type: 'redirect',
-                medium: 'video',
-                url,
-              })
-
-              const delayDate = new Date(Date.now() + 10000) // 10 seconds from now
-              await fastify.pgboss.queues.resolveEpisodeQ.send({
-                data: {
-                  userId,
-                  bookmarkTitle: userProvidedMeta.title,
-                  episodeId: episodeEntity.id,
-                  url,
-                  medium: 'video',
-                  parentRequestId,
-                },
-                options: {
-                  startAfter: delayDate,
-                  ...(retryOptions ?? {})
-                }
-              })
-
-              log.info({ episodeId: episodeEntity.id, delayDate }, 'Scheduled delayed episode job for failed YouTube URL')
+              const manualEpisode = fromFollowedSource ? undefined : await createBookmarkEpisode()
+              const delayDate = new Date(Date.now() + 10_000)
+              const options = { ...retryOptions, startAfter: delayDate }
+              let episodeId
+              if (manualEpisode) {
+                episodeId = manualEpisode.id
+                await enqueueManualEpisode(episodeId, options)
+              } else {
+                episodeId = (await scheduleFollowedEpisode(options)).episode.id
+              }
+              log.info({ episodeId, delayDate }, 'Scheduled delayed episode job for failed YouTube URL')
             } catch (scheduleErr) {
+              signal.throwIfAborted()
               log.error({ error: scheduleErr }, 'Failed to schedule delayed episode job')
+              if (fromFollowedSource) throw scheduleErr
             }
           }
           // For non-YouTube URLs, don't schedule anything - just continue processing bookmark
         }
       }
 
+      signal.throwIfAborted()
       /** @type { Document | undefined } */
       let document
       if ((resolveBookmark || resolveArchive) && !isYouTube) {
@@ -151,7 +178,9 @@ export function makeBookmarkPgBossP ({ fastify }) {
         log.info({ resolveBookmark, resolveArchive }, 'resolving document')
         const fetchStartTime = performance.now()
         try {
-          const html = await fetchHTML({ url: workingUrl })
+          const html = fromFollowedSource
+            ? await fetchPublicDocument(workingUrl, signal)
+            : await fetchHTML({ url: workingUrl })
           const fetchDuration = (performance.now() - fetchStartTime) / 1000
           fastify.otel.httpFetchSeconds.record(fetchDuration)
           fastify.otel.httpFetchSuccessCounter.add(1)
@@ -177,6 +206,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
         }
       }
 
+      signal.throwIfAborted()
       /** @type {ExtractMetaMeta | undefined} */
       let pageMetadata
       if (resolveBookmark && (document || (isYouTube && media))) {
@@ -210,6 +240,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
         }
       }
 
+      signal.throwIfAborted()
       /** @type {ReadabilityParseResult | undefined} */
       let article
       if (resolveArchive && document) {
@@ -238,34 +269,21 @@ export function makeBookmarkPgBossP ({ fastify }) {
         /** @type {CreatedEpisode | undefined} */
         let episodeEntity
         try {
-          episodeEntity = await createEpisode({
-            client: pg,
-            userId,
-            bookmarkId,
-            type: 'redirect',
-            medium: 'video',
-            url,
-          })
-
           if (upcomingData.isUpcoming) {
+            const releaseTimestampDate = fromFollowedSource
+              ? followedUpcomingStartAfter(upcomingData.releaseTimestampMs)
+              : new Date(upcomingData.releaseTimestampMs)
+            const options = { ...retryOptions, startAfter: releaseTimestampDate }
+            let scheduledJobId
+            if (fromFollowedSource) {
+              const scheduled = await scheduleFollowedEpisode(options)
+              episodeEntity = scheduled.episode
+              scheduledJobId = scheduled.jobId
+            } else {
+              episodeEntity = await createBookmarkEpisode()
+              scheduledJobId = await enqueueManualEpisode(episodeEntity.id, options)
+            }
             fastify.otel.episodeUpcomingCounter.add(1)
-            const releaseTimestampDate = new Date(upcomingData.releaseTimestampMs)
-
-            // Use typed queue wrapper
-            const scheduledJobId = await fastify.pgboss.queues.resolveEpisodeQ.send({
-              data: {
-                userId,
-                bookmarkTitle: userProvidedMeta.title,
-                episodeId: episodeEntity.id,
-                url,
-                medium: 'video',
-                parentRequestId,
-              },
-              options: {
-                startAfter: releaseTimestampDate,
-                ...(retryOptions ?? {})
-              }
-            })
 
             log.info({
               episodeEntity,
@@ -274,10 +292,13 @@ export function makeBookmarkPgBossP ({ fastify }) {
               releaseTimestamp: releaseTimestampDate.toLocaleString(),
             }, 'Upcoming episode for bookmark scheduled')
           } else {
+            episodeEntity = await createBookmarkEpisode()
+            signal.throwIfAborted()
             let oembed = null
             try {
-              oembed = await resolveEpisodeEmbed({ fastify, url })
+              oembed = await resolveEpisodeEmbed({ fastify, url, signal })
             } catch (err) {
+              signal.throwIfAborted()
               log.warn(err, 'Failed to resolve embed for episode')
             }
 
@@ -287,6 +308,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
               oembedType: oembed?.type ?? null,
             }, 'episode embed resolution result')
 
+            signal.throwIfAborted()
             await finalizeEpisode({
               pg,
               media,
@@ -300,13 +322,16 @@ export function makeBookmarkPgBossP ({ fastify }) {
             log.info(`Episode ${episodeEntity.id} for ${url} is ready.`)
           }
         } catch (err) {
+          signal.throwIfAborted()
           const handledError = err instanceof Error
             ? err
             : new Error('Unknown episode create error', { cause: err })
 
           log.error(err, 'Error creating episode on bookmark create')
           log.error({ episodeEntity, error: err }, 'Error creating episode on bookmark create (stats)')
+          if (fromFollowedSource && upcomingData.isUpcoming) throw handledError
           if (episodeEntity && episodeEntity.id) {
+            signal.throwIfAborted()
             await finalizeEpisodeError({
               pg,
               error: handledError,
@@ -317,10 +342,12 @@ export function makeBookmarkPgBossP ({ fastify }) {
         }
       }
 
+      signal.throwIfAborted()
       if (resolveBookmark && pageMetadata) {
         log.info({ }, 'resolving metadata')
         // Set the tags
         if (pageMetadata?.tags?.length > 0 && !(userProvidedMeta?.tags?.length > 0)) {
+          signal.throwIfAborted()
           await putTagsQuery({
             fastify,
             pg,
@@ -354,6 +381,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
             `
           log.debug({ bookmarkResolveQuery }, 'Bookmark resolve query')
 
+          signal.throwIfAborted()
           const bookmarkResolveResult = await pg.query(bookmarkResolveQuery)
           log.debug({ bookmarkResolveResult }, 'Bookmark resolved')
         }
@@ -362,6 +390,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
       } else if (resolveBookmark) {
         // Metadata was unavailable (fetch or extraction failed) — mark done to avoid
         // permanent done=false. Error column records the failure for diagnostics.
+        signal.throwIfAborted()
         await pg.query(SQL`
           UPDATE bookmarks
           SET done = true,
@@ -374,6 +403,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
 
       if (resolveArchive && article && article.title && article.content) {
         log.info({ }, 'creating archive')
+        signal.throwIfAborted()
         const { id: archiveId } = await createArchive({
           client: pg,
           userId,
@@ -383,6 +413,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
           extractionMethod: 'server',
         })
 
+        signal.throwIfAborted()
         await finalizeArchive({
           pg,
           userId,

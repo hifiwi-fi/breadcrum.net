@@ -299,7 +299,7 @@ Support direct YouTube feed URLs without modification.
 Recognize `/channel/:channelId` and construct `https://www.youtube.com/feeds/videos.xml?channel_id=:channelId`.
 Recognize playlist URLs with a valid `list` value and construct `https://www.youtube.com/feeds/videos.xml?playlist_id=:playlistId`.
 For `/@handle`, `/user/`, and custom channel URLs, prefer YouTube's HTML RSS alternate link and canonical channel metadata over brittle embedded application-state scraping.
-Validate the constructed or discovered URL by fetching and parsing its Atom response before presenting it as subscribable.
+Validate the constructed or discovered URL by fetching and parsing its Atom response before presenting it as a source the user can follow.
 Keep provider behavior behind a small adapter interface so service-specific discovery can be added without changing generic discovery.
 
 ### Safe fetch requirements
@@ -480,7 +480,7 @@ Add source worker concurrency, polling cadence, batch size, request timeout, res
 ## UI Plan
 
 Add a dedicated authenticated `/following/` page with `client.js`, `page.js`, `page.vars.js`, `style.css`, and focused tests.
-Add a **following** header link next to bookmarks, tags, and generated feeds so the distinction remains visible.
+Add a **Following** header link next to bookmarks, tags, and generated feeds so the distinction remains visible.
 Optionally gate the navigation and page behind a frontend `following` rollout flag, while independently enforcing rollout state on the API.
 
 The page should provide:
@@ -636,3 +636,34 @@ Add an admin query or dashboard view for sources with high consecutive failure c
 - Polling honors conditional HTTP validators, safety limits, backoff, and redirect-by-redirect SSRF checks.
 - Users can inspect polling status and pause, resume, or unfollow sources without deleting generated content.
 - Tests cover parser fixtures, hostile dates, identifier conflicts, field and entry limits, discovery, SSRF protections, limit races, polling idempotency, suppression, quarantine, baseline behavior, queue recovery, and core UI states.
+
+## Implementation and rollout notes
+
+The implementation lives in root `migrations/` and `src/`, not the former `packages/` workspace described above.
+Migration `031` also stores compact hashes for URLs observed above the entry budget so a later feed snapshot cannot replay them as new posts.
+
+Following defaults to off.
+Before enabling it, apply the migration through the normal release process and verify that the worker's downstream fetchers, including the configured yt-dlp service, cannot reach private networks, metadata endpoints, or other nonpublic destinations even after DNS resolution and redirects.
+`SOURCE_RESOLVER_EGRESS_RESTRICTED=true` is an operator acknowledgement of that protection on worker roles; setting it does not configure firewalls or proxies.
+After verifying egress, set `SOURCES_ENABLED=true` for both API and worker roles and enable the `following` frontend flag on a staging deployment for the test cohort.
+The frontend flag is global on a deployment, not a per-account allowlist.
+`SOURCES_MAX_PER_USER` defaults to 10 and is returned by the API.
+Turning off `SOURCES_ENABLED` stops new API activity and source-worker consumers without deleting follows or previously created content.
+Keep egress restrictions in place until already queued downstream jobs have drained or been cancelled.
+
+Use the existing queue-depth metrics and the `breadcrum_source_events_total` and `breadcrum_source_poll_seconds` metrics to monitor the cohort.
+This query reports operational state without including feed URLs, which can contain opaque tokens:
+
+```sql
+select s.id, s.consecutive_failures, s.consecutive_anomalous_polls, s.quarantined_until,
+       count(*) filter (where d.status = 'suppressed') as suppressed_deliveries,
+       count(d.source_follow_id) as deliveries
+from sources s
+left join source_follows f on f.source_id = s.id
+left join source_deliveries d on d.source_follow_id = f.id
+  and d.created_at >= now() - interval '24 hours'
+group by s.id
+having s.consecutive_failures > 0 or s.consecutive_anomalous_polls > 0
+  or s.quarantined_until > now() or count(*) filter (where d.status = 'suppressed') > 0
+order by s.consecutive_failures desc, s.consecutive_anomalous_polls desc;
+```

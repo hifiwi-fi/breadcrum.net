@@ -19,13 +19,18 @@ import SQL from '@nearform/sql'
  * @param {Object} params - The function parameters.
  * @param {PgClient} params.client - The database client for executing queries, an instance of a pg connection from `fastify.pg` or `node-pg`.
  * @param {string} params.userId - The ID of the user for whom to retrieve or create the default podcast feed.
+ * @param {AbortSignal | undefined} [params.signal]
+ * @param {boolean} [params.inTransaction] Leave commit and rollback to the caller.
  * @returns {Promise<string>} The ID of the default podcast feed for the given user.
  * @throws {Error} Throws an error if the database transaction fails.
  */
 export async function getOrCreateDefaultFeed ({
   client,
   userId,
+  signal,
+  inTransaction = false,
 }) {
+  signal?.throwIfAborted()
   const getDefaultFeed = SQL`
     SELECT default_podcast_feed_id
     FROM users
@@ -33,11 +38,13 @@ export async function getOrCreateDefaultFeed ({
   `
 
   const defaultFeedResults = await client.query(getDefaultFeed)
+  signal?.throwIfAborted()
   let { default_podcast_feed_id } = defaultFeedResults.rows[0]
 
   if (!default_podcast_feed_id) {
     try {
-      await client.query(SQL`BEGIN`)
+      if (!inTransaction) await client.query(SQL`BEGIN`)
+      signal?.throwIfAborted()
       const createDefaultFeed = SQL`
       INSERT INTO podcast_feeds (owner_id)
       VALUES (${userId})
@@ -54,10 +61,12 @@ export async function getOrCreateDefaultFeed ({
       where id = ${userId};
       `
 
+      signal?.throwIfAborted()
       await client.query(applyDefaultFeed)
-      await client.query(SQL`COMMIT`)
+      signal?.throwIfAborted()
+      if (!inTransaction) await client.query(SQL`COMMIT`)
     } catch (err) {
-      await client.query(SQL`ROLLBACK`)
+      if (!inTransaction) await client.query(SQL`ROLLBACK`)
       throw err
     }
   }

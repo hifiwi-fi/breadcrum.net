@@ -21,10 +21,14 @@ import { makeArchivePgBossP } from '#workers/archives/index.js'
 import { makeBookmarkPgBossP } from '#workers/bookmarks/index.js'
 import { makeAuthTokenCleanupP } from '#workers/auth-tokens/index.js'
 import { makeStaleResolutionCleanupP } from '#workers/stale-resolutions/index.js'
+import { registerSourceWorkers } from '#workers/sources/index.js'
 
 export { pgbossEnvSchema } from './pgboss.env-schema.js'
 
 export default fp(async function workerPlugin (fastify) {
+  if (fastify.config.SOURCES_ENABLED && !fastify.config.SOURCE_RESOLVER_EGRESS_RESTRICTED) {
+    throw new Error('Following workers require restricted resolver egress; see plans/following-sources.md')
+  }
   const { boss, workers, track } = fastify.pgboss
   fastify.addHook('onReady', async function activateWorkers () {
   // Schedule auth token cleanup job (runs at 3 AM UTC daily)
@@ -78,6 +82,7 @@ export default fp(async function workerPlugin (fastify) {
 
     workers[cleanupAuthTokensQName].push(cleanupAuthTokensWorker)
     workers[cleanupStaleResolutionsQName].push(cleanupStaleResolutionsWorker)
+    if (fastify.config.SOURCES_ENABLED) await registerSourceWorkers(fastify, maybeWrapWorker)
   })
 
   // Register batch observable callback for pg-boss queue metrics

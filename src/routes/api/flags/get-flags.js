@@ -26,9 +26,12 @@ export async function getFlags (fastify, _opts) {
       },
     },
     // Get flags
-    async function getFlagsHandler (_request, _reply) {
+    async function getFlagsHandler (_request, reply) {
       const frontendFlags = await fastify.getFlags({ frontend: true, backend: false })
-      return frontendFlags
+      return reply.code(200).send({
+        ...frontendFlags,
+        following: fastify.config.SOURCES_ENABLED && frontendFlags['following'] === true,
+      })
     }
   )
 }

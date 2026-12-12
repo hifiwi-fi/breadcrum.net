@@ -1,0 +1,54 @@
+.bc-following-page {
+  max-width: 48rem;
+  width: 100%;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.bc-following-form,
+.bc-following-url-field {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.bc-following-form {
+  margin-block: 1rem;
+}
+
+.bc-following-form fieldset {
+  min-width: 0;
+}
+
+.bc-following-candidate,
+.bc-following-candidate small {
+  display: block;
+  margin-block: 0.5rem;
+}
+
+.bc-following-candidate small {
+  padding-inline-start: 1.5rem;
+}
+
+.bc-following-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.bc-following-sources {
+  padding: 0;
+  list-style: none;
+}
+
+.bc-following-source {
+  border-block-start: dotted 1px var(--accent-midground);
+  padding-block: 1rem;
+}
+
+.bc-following-source h3 {
+  margin-block: 0 0.5rem;
+}
+
+.bc-following-source dd {
+  margin-inline-start: 1rem;
+}

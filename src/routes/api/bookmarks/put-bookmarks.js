@@ -6,22 +6,11 @@
  */
 import { oneLineTrim } from 'common-tags'
 import { getBookmark } from './get-bookmarks-query.js'
-import { createBookmark } from './put-bookmark-query.js'
+import { createOrGetBookmark } from '#resources/bookmarks/create-or-get-bookmark.js'
 import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
+import { putTagsQuery } from '#resources/tags/put-tags-query.js'
 
-export const maxBookmarkTitleLength = 255
-
-/**
- * Derive a bookmark title that satisfies the database title length constraint.
- *
- * @param {string | undefined} submittedTitle
- * @param {string} fallbackTitle
- * @returns {string}
- */
-export function getBookmarkCreateTitle (submittedTitle, fallbackTitle) {
-  const title = submittedTitle || fallbackTitle
-  return Array.from(title).slice(0, maxBookmarkTitleLength).join('')
-}
+export { getBookmarkCreateTitle, maxBookmarkTitleLength } from '#resources/bookmarks/create-or-get-bookmark.js'
 
 /**
  * @type {FastifyPluginAsyncJsonSchemaToTs<{
@@ -111,85 +100,72 @@ export async function putBookmarks (fastify, _opts) {
       }),
     },
     async function createBookmarkHandler (request, reply) {
+      const userId = request.user.id
+      const {
+        url: submittedUrlString,
+        title: submittedTitle,
+        note,
+        toread,
+        sensitive,
+        tags = [],
+        archive_urls = [],
+        summary,
+      } = request.body
+
+      let submittedUrl
+      try {
+        submittedUrl = new URL(submittedUrlString)
+      } catch (err) {
+        return reply.badRequest('Invalid URL format')
+      }
+
+      const { update, meta, episode, archive, normalize, exact_url: exactUrl } = request.query
+      const shouldNormalize = !exactUrl && normalize
+      // Shortener expansion can perform network requests, so normalize before opening the transaction.
+      const workingUrlString = shouldNormalize
+        ? (await normalizeURL(submittedUrl, { cache: fastify.cache, logger: request.log })).toString()
+        : submittedUrlString
+
       return fastify.pg.transact(async client => {
-        const userId = request.user.id
-
-        const {
-          note,
-          toread,
-          sensitive,
-          tags = [],
-          archive_urls = [],
-          summary,
-        } = request.body
-
-        const submittedUrlString = request.body.url
-        const submittedTitle = request.body.title
-
-        let submittedUrl
-        try {
-          submittedUrl = new URL(submittedUrlString)
-        } catch (err) {
-          return reply.badRequest('Invalid URL format')
-        }
-
-        const {
-          update,
-          meta,
-          episode,
-          archive,
-          normalize,
-          exact_url: exactUrl,
-        } = request.query
-
-        const shouldNormalize = exactUrl ? false : normalize
-
-        // This will be the one possibly slow step
-        // This needs to happen on create for de-dupe behavior
-        const workingUrl = shouldNormalize ? await normalizeURL(submittedUrl, { cache: fastify.cache, logger: request.log }) : submittedUrl
-        const workingUrlString = shouldNormalize ? workingUrl.toString() : submittedUrlString
-
-        const maybeResult = await getBookmark({
-          fastify,
-          pg: client,
+        const { bookmark, created } = await createOrGetBookmark(client, {
           ownerId: userId,
           url: workingUrlString,
-          sensitive: true,
-          perPage: 1,
-        })
-
-        if (maybeResult) {
-          if (update) {
-            reply.redirect(`/api/bookmarks/${maybeResult.id}`, 308)
-            return
-          } else {
-            reply.status(200)
-            return /** @type {const} */ ({
-              status: 'nochange',
-              site_url: `${fastify.config.TRANSPORT}://${fastify.config.HOST}/bookmarks/b?id=${maybeResult.id}`,
-              data: maybeResult,
-            })
-          }
-        }
-
-        // Title will fallback to just being the URL on create
-        const workingTitle = getBookmarkCreateTitle(submittedTitle, workingUrlString)
-
-        const bookmark = await createBookmark({
-          fastify,
-          pg: client,
-          url: workingUrlString,
-          title: workingTitle,
+          title: submittedTitle,
           note,
           toread,
           sensitive,
           archiveUrls: archive_urls,
           summary,
-          userId,
           originalUrl: shouldNormalize && workingUrlString !== submittedUrlString ? submittedUrlString : null,
-          meta,
-          tags
+          done: meta === false,
         })
+
+        if (!created) {
+          if (update) {
+            reply.redirect(`/api/bookmarks/${bookmark.id}`, 308)
+            return
+          }
+
+          const existingBookmark = await getBookmark({
+            fastify,
+            pg: client,
+            ownerId: userId,
+            bookmarkId: bookmark.id,
+            sensitive: true,
+            perPage: 1,
+          })
+          if (!existingBookmark) throw new Error('Existing bookmark was not found')
+
+          return reply.code(200).send({
+            status: 'nochange',
+            site_url: `${fastify.config.TRANSPORT}://${fastify.config.HOST}/bookmarks/b?id=${bookmark.id}`,
+            data: existingBookmark,
+          })
+        }
+
+        if (tags.length > 0) {
+          await putTagsQuery({ fastify, pg: client, userId, bookmarkId: bookmark.id, tags })
+        }
 
         // Commit bookmark create for background job lookup
         await client.query('commit')
