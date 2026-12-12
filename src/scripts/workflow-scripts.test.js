@@ -156,7 +156,7 @@ test('env generator does not create an env file in production', async t => {
   await assert.rejects(readFile(join(dir, '.env')), { code: 'ENOENT' })
 })
 
-test('worktree setup links only absent root env and preserves files and dangling links', async t => {
+test('worktree setup and cleanup preserve existing env files and dangling links', async t => {
   const { dir, bin } = await fixture(t)
   const main = join(dir, 'main worktree')
   const target = join(dir, 'new worktree')
@@ -166,6 +166,7 @@ test('worktree setup links only absent root env and preserves files and dangling
   await writeFile(join(main, '.env'), 'LOCAL_TEST=main\n')
   await writeFile(join(main, 'data', 'geoip', 'database.mmdb'), 'test database')
   await stub(bin, 'pnpm', 'printf "%s\\n" "$*" >> "$TRACE_FILE"')
+  await symlink(process.execPath, join(bin, 'node'))
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
     TRACE_FILE: log,
@@ -173,14 +174,15 @@ test('worktree setup links only absent root env and preserves files and dangling
     ZED_WORKTREE_ROOT: target,
   }
 
+  await writeFile(join(target, '.env'), 'LOCAL_TEST=preserved\n')
   const first = runScript('setup-worktree.sh', dir, env)
   assert.equal(first.status, 0, first.stderr)
-  assert.equal(await readlink(join(target, '.env')), join(main, '.env'))
+  assert.match(first.stdout, /no new database cloned/)
   assert.equal(await readFile(join(target, 'data', 'geoip', 'database.mmdb'), 'utf8'), 'test database')
   assert.equal(await readFile(log, 'utf8'), 'install --frozen-lockfile\n')
+  assert.equal(await readFile(join(target, '.env'), 'utf8'), 'LOCAL_TEST=preserved\n')
+  assert.match(runWorktreeDb('drop', target, main).stdout, /no database dropped/)
 
-  await rm(join(target, '.env'))
-  await writeFile(join(target, '.env'), 'LOCAL_TEST=preserved\n')
   await writeFile(join(target, 'data', 'geoip', 'database.mmdb'), 'preserved database')
   const second = runScript('setup-worktree.sh', dir, env)
   assert.equal(second.status, 0, second.stderr)
@@ -193,8 +195,54 @@ test('worktree setup links only absent root env and preserves files and dangling
   const third = runScript('setup-worktree.sh', dir, env)
   assert.equal(third.status, 0, third.stderr)
   assert.equal(await readlink(join(target, '.env')), missing)
+  assert.match(runWorktreeDb('drop', target, main).stdout, /no database dropped/)
   await assert.rejects(readFile(missing), { code: 'ENOENT' })
   assert.equal(await readFile(join(main, '.env'), 'utf8'), 'LOCAL_TEST=main\n')
+})
+
+/**
+ * @param {'create' | 'drop'} action
+ * @param {string} target
+ * @param {string} main
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+function runWorktreeDb (action, target, main, env = {}) {
+  return spawnSync(process.execPath, [fileURLToPath(new URL('worktree-db.js', import.meta.url)), action, target, main], {
+    env,
+    encoding: 'utf8',
+    timeout: 10_000,
+  })
+}
+
+test('worktree database setup refuses non-master, remote and production sources', async t => {
+  const { dir, bin } = await fixture(t)
+  const main = join(dir, 'main')
+  const target = join(dir, 'target')
+  await mkdir(main)
+  await mkdir(target)
+  await stub(bin, 'git', 'printf "%s\\n" "$HEAD" master')
+  const env = { PATH: bin, HEAD: 'feature' }
+  const notMaster = runWorktreeDb('create', target, main, env)
+  assert.equal(notMaster.status, 1)
+  assert.match(notMaster.stderr, /Check out master/)
+
+  env.HEAD = 'master'
+  for (const url of ['postgres://user@db.example/master', 'postgres://user@localhost/master?host=db.example']) {
+    await writeFile(join(main, '.env'), `DATABASE_URL=${url}\n`)
+    const remote = runWorktreeDb('create', target, main, env)
+    assert.equal(remote.status, 1)
+    assert.match(remote.stderr, /require a local PostgreSQL URL/)
+  }
+
+  await writeFile(join(main, '.env'), 'ENV=production\nDATABASE_URL=postgres://user@localhost/master\n')
+  const production = runWorktreeDb('create', target, main, env)
+  assert.equal(production.status, 1)
+  assert.match(production.stderr, /production configuration/)
+  await assert.rejects(stat(join(target, '.env')), { code: 'ENOENT' })
+
+  const mainCleanup = runWorktreeDb('drop', main, main, env)
+  assert.equal(mainCleanup.status, 1)
+  assert.match(mainCleanup.stderr, /cannot run on the main checkout/)
 })
 
 test('env linker handles spaced paths and preserves existing links', async t => {
