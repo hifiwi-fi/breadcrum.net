@@ -222,6 +222,7 @@ export async function fullSite (t) {
       navigator: { locks },
       caches: {
         has: async (/** @type {string} */ name) => cacheNames.has(name),
+        match: async () => undefined,
         open: async (/** @type {string} */ name) => {
           cacheOpens++
           cacheNames.add(name)

@@ -1,7 +1,9 @@
 /// <reference lib="dom" />
 
 import { signal } from '@preact/signals'
-import { readPwaPreference, pwaPreference } from './pwa-preference.js'
+import { pwaPreference, readPwaPreference, setPwaPreference } from './pwa-preference.js'
+
+/** @import { PwaPreference } from './service-worker/service-worker-settings.js' */
 import {
   isPwaCache,
   pwaCacheLock,
@@ -14,6 +16,9 @@ import {
 const manifestEnabled = process.env['DOMSTACK_MANIFEST_ENABLED'] === 'true'
 const updateCheckInterval = 5 * 60 * 1000
 const updateAvailable = signal(false)
+const updateFailed = signal(false)
+export const pwaUpdateFailed = /** @type {Readonly<typeof updateFailed>} */ (updateFailed)
+const observedRegistrations = new WeakSet()
 export const pwaUpdateAvailable = /** @type {Readonly<typeof updateAvailable>} */ (updateAvailable)
 
 /** @type {ServiceWorkerRegistration | undefined} */
@@ -57,13 +62,39 @@ export async function initializePwa () {
   refreshUpdateNotice()
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') checkForUpdates()
+    if (document.visibilityState === 'visible') resumePwa(false)
   })
-  window.addEventListener('online', () => {
-    if (!requestedEnabled) return
-    registration?.active?.postMessage({ type: 'ENSURE_PRECACHE' })
-    checkForUpdates({ force: true })
-  })
+  window.addEventListener('online', () => resumePwa(true))
+}
+
+/** @param {boolean} force */
+function resumePwa (force) {
+  if (!requestedEnabled || !navigator.onLine) return
+  if (!(registration?.active || registration?.installing || registration?.waiting)) {
+    syncPwa()
+    return
+  }
+  if (force) registration.active?.postMessage({ type: 'ENSURE_PRECACHE' })
+  checkForUpdates({ force })
+}
+
+/** @param {PwaPreference} value */
+export async function applyPwaPreference (value) {
+  if (value === 'enabled' || !('serviceWorker' in navigator) || !navigator.locks) {
+    setPwaPreference(value)
+    return
+  }
+
+  try {
+    await navigator.locks.request(pwaRegistrationLock, async () => {
+      // Publishing an off choice tells other tabs that revocation has completed.
+      await resetPwaState()
+      setPwaPreference(value)
+    })
+  } catch (err) {
+    if (manifestEnabled && readPwaPreference() === 'enabled') syncPwa()
+    throw err
+  }
 }
 
 function syncPwa () {
@@ -72,6 +103,7 @@ function syncPwa () {
     if (readPwaPreference() !== 'enabled') {
       registration = undefined
       dismissedWorker = acceptedWorker = null
+      updateFailed.value = false
       lastUpdateCheck = 0
       refreshUpdateNotice()
       await resetPwaState()
@@ -89,7 +121,13 @@ function syncPwa () {
     registration = activeRegistration
     if (requestedEnabled && navigator.onLine) activeRegistration.active?.postMessage({ type: 'ENSURE_PRECACHE' })
     observeInstallingWorker(activeRegistration.installing)
-    activeRegistration.addEventListener('updatefound', () => observeInstallingWorker(activeRegistration.installing))
+    if (!observedRegistrations.has(activeRegistration)) {
+      observedRegistrations.add(activeRegistration)
+      activeRegistration.addEventListener('updatefound', () => {
+        updateFailed.value = false
+        observeInstallingWorker(activeRegistration.installing)
+      })
+    }
     refreshUpdateNotice()
     checkForUpdates()
   }).catch(err => {
@@ -127,10 +165,23 @@ export function applyPwaUpdate () {
   const waiting = registration?.waiting
   if (!requestedEnabled || !waiting || waiting === acceptedWorker) return
 
+  const { port1, port2 } = new window.MessageChannel()
+  const onFailure = () => {
+    if (acceptedWorker === waiting) acceptedWorker = null
+    updateFailed.value = true
+  }
+  port1.onmessage = event => {
+    port1.close()
+    if (event.data === false) onFailure()
+  }
   try {
-    waiting.postMessage({ type: 'SKIP_WAITING' })
+    updateFailed.value = false
     acceptedWorker = waiting
+    waiting.postMessage({ type: 'SKIP_WAITING' }, [port2])
   } catch (err) {
+    port1.close()
+    port2.close()
+    onFailure()
     console.error('Service worker update apply failed:', err)
   }
 }
@@ -142,14 +193,14 @@ export function dismissPwaUpdate () {
 
 /** Unregister the root worker and remove only Breadcrum's caches. */
 async function resetPwaState () {
-  const registration = await navigator.serviceWorker.getRegistration(serviceWorkerScope)
-  if (registration?.scope === new URL(serviceWorkerScope, window.location.href).href) {
-    await registration.unregister()
-  }
-
   await navigator.locks.request(pwaCacheLock, async () => {
     await caches.delete(pwaOptInCache)
     const cacheNames = await caches.keys()
     await Promise.all(cacheNames.filter(isPwaCache).map(cacheName => caches.delete(cacheName)))
   })
+
+  const registration = await navigator.serviceWorker.getRegistration(serviceWorkerScope)
+  if (registration?.scope === new URL(serviceWorkerScope, window.location.href).href) {
+    await registration.unregister()
+  }
 }

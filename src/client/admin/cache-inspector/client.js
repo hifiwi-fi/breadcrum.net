@@ -5,7 +5,7 @@
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { useCallback, useEffect, useState } from 'preact/hooks'
-import { isPwaCache } from '#client/globals/service-worker/service-worker-settings.js'
+import { isPwaCache, pwaCacheLock, pwaOptInCache } from '#client/globals/service-worker/service-worker-settings.js'
 
 /**
  * @typedef {object} CacheEntrySummary
@@ -106,9 +106,14 @@ export const Page = () => {
 
 /** @returns {Promise<CacheSummary[]>} */
 async function readCacheSummaries () {
-  const names = await caches.keys()
-  const summaries = await Promise.all(names.sort().map(readCacheSummary))
-  return summaries.sort((a, b) => Number(b.owned) - Number(a.owned) || a.name.localeCompare(b.name))
+  const read = async () => {
+    const names = (await caches.keys()).filter(name => name !== pwaOptInCache)
+    const summaries = await Promise.all(names.map(readCacheSummary))
+    return summaries.sort((a, b) => Number(b.owned) - Number(a.owned) || a.name.localeCompare(b.name))
+  }
+
+  // CacheStorage.open() would recreate a cache deleted during this inspection.
+  return navigator.locks ? navigator.locks.request(pwaCacheLock, read) : read()
 }
 
 /**

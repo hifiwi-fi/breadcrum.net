@@ -22,7 +22,9 @@ if (policy) {
 
   worker.addEventListener('activate', event => {
     event.waitUntil(navigator.locks.request(pwaCacheLock, async () => {
-      if (await caches.has(pwaOptInCache)) await activatePrecache(precacheName)
+      if (await preparePrecache(policy.precacheEntries, precacheName, policy.offlineFallbackUrl)) {
+        await activatePrecache(precacheName)
+      }
     }))
   })
 
@@ -38,11 +40,22 @@ if (policy) {
   })
 
   worker.addEventListener('message', event => {
-    if (event.data?.type === 'SKIP_WAITING') event.waitUntil(worker.skipWaiting())
-    // A controlled tab can re-register this worker without a new install.
-    if (event.data?.type === 'ENSURE_PRECACHE') {
-      event.waitUntil(ensurePrecache(policy.precacheEntries, precacheName))
+    const prepare = () => navigator.locks.request(pwaCacheLock, () =>
+      preparePrecache(policy.precacheEntries, precacheName, policy.offlineFallbackUrl))
+    if (event.data?.type === 'SKIP_WAITING') {
+      event.waitUntil((async () => {
+        try {
+          const ready = await prepare()
+          if (ready) await worker.skipWaiting()
+          event.ports[0]?.postMessage(ready)
+        } catch (err) {
+          console.error('Could not prepare the updated PWA cache:', err)
+          event.ports[0]?.postMessage(false)
+        }
+      })())
     }
+    // A controlled tab can re-register this worker without a new install.
+    if (event.data?.type === 'ENSURE_PRECACHE') event.waitUntil(prepare())
   })
 } else {
   worker.addEventListener('install', event => {
@@ -72,11 +85,16 @@ async function precache (entries, cacheName) {
   }
 }
 
-/** @param {BreadcrumPrecacheEntry[]} entries @param {string} cacheName */
-function ensurePrecache (entries, cacheName) {
-  return navigator.locks.request(pwaCacheLock, async () => {
-    if (await caches.has(pwaOptInCache) && !await caches.has(cacheName)) await precache(entries, cacheName)
-  })
+/**
+ * Called under the cache lock. The fallback is a completion check for the atomic addAll().
+ * @param {BreadcrumPrecacheEntry[]} entries
+ * @param {string} cacheName
+ * @param {string} offlineFallbackUrl
+ */
+async function preparePrecache (entries, cacheName, offlineFallbackUrl) {
+  if (!await caches.has(pwaOptInCache)) return false
+  if (!await caches.match(offlineFallbackUrl, { cacheName })) await precache(entries, cacheName)
+  return true
 }
 
 /** @param {string} currentCacheName */
