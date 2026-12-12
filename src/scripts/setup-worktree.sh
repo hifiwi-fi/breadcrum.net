@@ -6,17 +6,8 @@ set -euo pipefail
 : "${ZED_WORKTREE_ROOT:?Zed must supply the new worktree path}"
 : "${ZED_MAIN_GIT_WORKTREE:?Zed must supply the main worktree path}"
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 echo "Setting up worktree: $ZED_WORKTREE_ROOT"
-src="$ZED_MAIN_GIT_WORKTREE/.env"
-dst="$ZED_WORKTREE_ROOT/.env"
-if [ -e "$dst" ] || [ -L "$dst" ]; then
-  echo "  Preserving existing .env file or symlink"
-elif [ -f "$src" ]; then
-  ln -s "$src" "$dst"
-  echo "  Linked root .env"
-else
-  echo "  No root .env in the main worktree; reconcile legacy env files manually."
-fi
 
 src="$ZED_MAIN_GIT_WORKTREE/data/geoip"
 dst="$ZED_WORKTREE_ROOT/data/geoip"
@@ -32,4 +23,5 @@ fi
 
 cd "$ZED_WORKTREE_ROOT"
 pnpm install --frozen-lockfile
+node "$SCRIPT_DIR/worktree-db.js" create "$ZED_WORKTREE_ROOT" "$ZED_MAIN_GIT_WORKTREE"
 echo "Done."
