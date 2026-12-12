@@ -72,7 +72,8 @@ The server compares each field atomically: unchanged fields apply cleanly, alrea
 ### 4. Bounded retention with a clean reset path
 
 Hard-delete tombstones and write receipts contain only IDs, timestamps, and dispositions—never bookmark text, HTML, or tag names.
-A daily cleanup worker (`cleanup-sync-state`, defaulting to `SYNC_RETENTION_DAYS=90`) prunes tombstones and receipts older than the retention window and advances each affected account's `sync_heads.min_revision`.
+A daily cleanup worker (`cleanup-sync-state`, defaulting to `SYNC_RETENTION_DAYS=90`) prunes old tombstones and advances an account's `sync_heads.min_revision` only when removing bookmark tombstones.
+Write receipts are retained for the life of the account so an old retry cannot repeat a mutation.
 Any client polling with a cursor below `min_revision` receives `410 sync_reset_required` instead of silently missing a pruned delete.
 When a reset happens, staged bootstrap plus catch-up safely reconciles over the client's existing library: bookmarks deleted before the retention window disappear because they are absent from the staged baseline, bookmarks created during the scan arrive in catch-up, and pending local outbox edits stay intact.
 
@@ -454,7 +455,7 @@ flowchart TD
 | **Offline edit to a bookmark deleted on the web** | Server returns `outcome: "bookmark_missing"`. The bookmark stays deleted on the server, and the client surfaces the unsent draft so the user can copy it or explicitly create a new bookmark. |
 | **Offline create for a URL that already exists** | Server leaves the existing bookmark intact and returns `outcome: "existing"` with its canonical `bookmark_id`. Client remaps any provisional references and reconciles explicit offline edits against the pulled bookmark. |
 | **Two devices edit the same field offline** | Second device receives `conflict` for that field while unrelated fields in the same request apply. Client shows the latest server value alongside the saved draft and submits any resolution as a new operation with a new `Idempotency-Key`. |
-| **Device stays offline for months** | Tombstones, receipts, and retired cursor signing keys are retained for the lifetime of the account, so the device resumes from its last cursor without forced resets. |
+| **Device stays offline for months** | A cursor that predates a pruned bookmark deletion requires a fresh bootstrap. Write receipts remain replayable for the life of the account. |
 | **User deletes a podcast feed on the web** | Feed deletion records a feed tombstone and cascades to episode tombstones, marking surviving parent bookmarks dirty so the removed episodes disappear on the next pull. |
 
 ## 8. Alternatives considered

@@ -5,7 +5,7 @@
 import { cleanupSyncState } from './cleanup-sync-state.js'
 
 /**
- * pg-boss processor for scheduled sync tombstone and receipt pruning.
+ * pg-boss processor for scheduled sync tombstone pruning.
  *
  * @param {object} params
  * @param {FastifyInstance} params.fastify

@@ -8,7 +8,7 @@ import { putTagsQuery } from '#resources/tags/put-tags-query.js'
  */
 
 /**
- * @typedef {Pick<TypeBookmarkRead, 'id' | 'url' | 'title' >} CreatedBookmark
+ * @typedef {Pick<TypeBookmarkRead, 'id' | 'url'> & { title: string, summary: string | null }} CreatedBookmark
  */
 
 /**
@@ -82,7 +82,8 @@ export async function createBookmark ({
     returning
       id,
       url,
-      title;
+      title,
+      summary;
   `
 
   /** @type {QueryResult<CreatedBookmark>} */

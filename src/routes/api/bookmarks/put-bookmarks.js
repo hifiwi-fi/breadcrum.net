@@ -3,12 +3,13 @@
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  * @import { SchemaBookmarkRead } from './schemas/schema-bookmark-read.js'
  * @import { PoolClient } from 'pg'
+ * @import { BookmarkSyncReceipt } from './schemas/bookmark-sync.js'
  */
 import { oneLineTrim } from 'common-tags'
 import { getBookmark } from './get-bookmarks-query.js'
 import { createBookmark } from './put-bookmark-query.js'
 import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
-import { syncReceiptHeaders, withSyncReceipt } from '#resources/sync/sync-receipt.js'
+import { findSyncReceipt, syncReceiptHeaders, withSyncReceipt } from '#resources/sync/sync-receipt.js'
 import { bookmarkSyncReceipt } from './schemas/bookmark-sync.js'
 import { bookmarkReceipt } from './sync-receipt.js'
 
@@ -126,6 +127,15 @@ export async function putBookmarks (fastify, _opts) {
         starred, tags = [], archive_urls: archiveUrls = [], summary,
       } = request.body
 
+      const intent = ['create', request.body, request.query]
+      if (operationId) {
+        reply.header('Cache-Control', 'private, no-store')
+        if (update) return reply.badRequest('Sync creates do not support the update redirect.')
+        /** @type {BookmarkSyncReceipt | undefined} */
+        const sync = await findSyncReceipt(fastify.pg, fastify.httpErrors, userId, operationId, intent)
+        if (sync) return reply.code(200).send({ sync })
+      }
+
       const shouldNormalize = exactUrl ? false : normalize
       let submittedUrl
       try {
@@ -185,6 +195,7 @@ export async function putBookmarks (fastify, _opts) {
               resolveEpisode: episode,
               resolveArchive: archive,
               parentRequestId: request.id,
+              initialMetadata: { title: bookmark.title, summary: bookmark.summary },
               userProvidedMeta: {
                 // If submittedTitle is null, this is treated as a signal
                 // to resolve it when resolveBookmark is true.
@@ -204,11 +215,9 @@ export async function putBookmarks (fastify, _opts) {
       }
 
       if (operationId) {
-        reply.header('Cache-Control', 'private, no-store')
-        if (update) return reply.badRequest('Sync creates do not support the update redirect.')
         let created = false
         const sync = await fastify.pg.transact(client => withSyncReceipt(
-          client, fastify.httpErrors, userId, operationId, ['create', request.body, request.query], async id => {
+          client, fastify.httpErrors, userId, operationId, intent, async id => {
             const result = await storeBookmark(client)
             created = result.created
             return bookmarkReceipt(id, result.bookmark.id, created ? 'created' : 'existing')

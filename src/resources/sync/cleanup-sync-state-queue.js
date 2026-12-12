@@ -17,7 +17,7 @@ export const cleanupSyncStateQName = 'cleanup-sync-state'
  */
 
 /**
- * Create the pg-boss queue for scheduled sync tombstone and receipt pruning.
+ * Create the pg-boss queue for scheduled sync tombstone pruning.
  *
  * @param {Object} params
  * @param {PgBoss} params.boss

@@ -38,7 +38,7 @@ export default fp(async function workerPlugin (fastify) {
     await boss.schedule(cleanupStaleResolutionsQName, '0 4 * * *', undefined, { tz: 'UTC' })
     fastify.log.info({ jobName: cleanupStaleResolutionsQName, schedule: '0 4 * * *' }, 'Scheduled stale resolution cleanup job')
 
-    // Schedule sync tombstone and receipt cleanup job (runs at 5 AM UTC daily)
+    // Schedule sync tombstone cleanup job (runs at 5 AM UTC daily)
     await boss.schedule(cleanupSyncStateQName, '0 5 * * *', undefined, { tz: 'UTC' })
     fastify.log.info({ jobName: cleanupSyncStateQName, schedule: '0 5 * * *' }, 'Scheduled sync state cleanup job')
 

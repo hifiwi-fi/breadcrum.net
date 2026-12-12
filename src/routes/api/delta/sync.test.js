@@ -380,7 +380,11 @@ test('delta sync against migrated PostgreSQL', { timeout: 45000 }, async t => {
       assert.equal(invalid.statusCode, 400, invalid.body)
       assert.equal(invalid.json().code, 'invalid_sync_cursor')
     }
-    assert.equal((await app.inject({ url: `${base}/bootstrap?per_page=201`, headers })).statusCode, 400)
+    for (const url of [`${base}/bootstrap?per_page=201`, `${base}/changes`]) {
+      const invalidQuery = await app.inject({ url, headers })
+      assert.equal(invalidQuery.statusCode, 400, invalidQuery.body)
+      assert.equal(invalidQuery.json().code, 'FST_ERR_VALIDATION')
+    }
 
     await db.query('update sync_heads set generation = generation + 1 where owner_id = $1', [account.id])
     for (const url of [
@@ -687,9 +691,22 @@ test('delta sync against migrated PostgreSQL', { timeout: 45000 }, async t => {
       assert.deepEqual((await create()).json(), { sync: receipt })
       assert.equal((await tombstones(db, account.id)).filter(row => row.resource_id === receipt.bookmark_id).length, 1)
 
-      // Retention pruning: backdate the expired tombstone and create receipt past 90 days,
-      // keep a newer tombstone and delete receipt inside the window, and verify cursors
-      // behind min_revision receive 410 sync_reset_required.
+      const childParent = await addBookmark(db, account.id, randomUUID())
+      const childArchive = await addArchive(db, account.id, childParent)
+      const beforeChildDelete = await app.inject({ url: `${base}/bootstrap`, headers })
+      const childCursor = /** @type {SyncBootstrap} */ (beforeChildDelete.json()).cursor
+      await db.query('delete from archives where id = $1', [childArchive])
+      await db.query(`
+        update sync_tombstones set deleted_at = now() - interval '91 days'
+        where owner_id = $1 and resource_type = 'archive' and resource_id = $2
+      `, [account.id, childArchive])
+      const childCleanup = await cleanupSyncState({ pg: app.pg, logger: app.log })
+      assert.equal(childCleanup.prunedTombstones, 1)
+      assert.equal(childCleanup.updatedAccounts, 0)
+      const childPoll = await app.inject({ url: `${base}/changes?cursor=${childCursor}`, headers })
+      assert.equal(childPoll.statusCode, 200, childPoll.body)
+
+      // An old receipt remains replayable even after tombstone cleanup.
       const freshBookmarkId = await addBookmark(db, account.id, randomUUID())
       await db.query('delete from bookmarks where id = $1', [freshBookmarkId])
       const freshSnapshot = await app.inject({ url: `${base}/bootstrap`, headers })
@@ -708,12 +725,13 @@ test('delta sync against migrated PostgreSQL', { timeout: 45000 }, async t => {
 
       const cleanup = await cleanupSyncState({ pg: app.pg, logger: app.log, retentionDays: 90 })
       assert.ok(cleanup.prunedTombstones >= 1)
-      assert.equal(cleanup.prunedReceipts, 1)
+
       assert.equal(cleanup.updatedAccounts, 1)
 
       assert.equal((await db.query('select 1 from sync_tombstones where owner_id = $1 and resource_id = $2', [account.id, receipt.bookmark_id])).rowCount, 0)
       assert.equal((await db.query('select 1 from sync_tombstones where owner_id = $1 and resource_id = $2', [account.id, freshBookmarkId])).rowCount, 1)
-      assert.equal((await db.query('select 1 from sync_mutation_receipts where owner_id = $1 and operation_id = $2', [account.id, createId])).rowCount, 0)
+      assert.deepEqual((await create()).json(), { sync: receipt })
+      assert.equal((await jobs()).length, 1)
       assert.equal((await db.query('select 1 from sync_mutation_receipts where owner_id = $1 and operation_id = $2', [account.id, deleteId])).rowCount, 1)
 
       const expiredPoll = await app.inject({ url: `${base}/changes?cursor=${staleCursor}`, headers })

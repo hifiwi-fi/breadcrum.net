@@ -1,6 +1,6 @@
 import { readSyncState, readBootstrapPage, readChangesPage } from './sync-read.js'
 import { cursorError, readCursor, signCursor } from './sync-cursor.js'
-import { bootstrapQuery, changesQuery, bootstrapSchema, changesSchema, cursorErrorSchema } from './sync-schemas.js'
+import { bootstrapQuery, changesQuery, bootstrapSchema, changesSchema, deltaBadRequestSchema, cursorErrorSchema } from './sync-schemas.js'
 
 /** @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts' */
 
@@ -18,7 +18,7 @@ export default async function deltaRoutes (fastify) {
       querystring: bootstrapQuery,
       response: {
         200: bootstrapSchema,
-        400: cursorErrorSchema,
+        400: deltaBadRequestSchema,
         410: cursorErrorSchema,
       },
     },
@@ -82,7 +82,7 @@ export default async function deltaRoutes (fastify) {
       querystring: changesQuery,
       response: {
         200: changesSchema,
-        400: cursorErrorSchema,
+        400: deltaBadRequestSchema,
         410: cursorErrorSchema,
       },
     },

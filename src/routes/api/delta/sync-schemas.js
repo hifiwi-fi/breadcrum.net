@@ -130,6 +130,26 @@ export const changesSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   },
 })
 
+export const deltaBadRequestSchema = /** @type {const} @satisfies {JSONSchema} */ ({
+  anyOf: [
+    {
+      type: 'object',
+      required: ['code', 'message'],
+      properties: { code: { const: 'invalid_sync_cursor' }, message: { type: 'string' } },
+    },
+    {
+      type: 'object',
+      required: ['statusCode', 'code', 'error', 'message'],
+      properties: {
+        statusCode: { const: 400 },
+        code: { const: 'FST_ERR_VALIDATION' },
+        error: { type: 'string' },
+        message: { type: 'string' },
+      },
+    },
+  ],
+})
+
 export const cursorErrorSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   type: 'object',
   additionalProperties: false,

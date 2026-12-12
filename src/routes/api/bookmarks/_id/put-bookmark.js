@@ -6,7 +6,7 @@ import { createEpisode } from '#resources/episodes/episode-query-create.js'
 import { youtubeRetryOptions } from '#resources/episodes/resolve-episode-queue.js'
 import { createArchive } from '#resources/archives/archive-query-create.js'
 import { getBookmark } from '../get-bookmarks-query.js'
-import { syncReceiptHeaders, withSyncReceipt } from '#resources/sync/sync-receipt.js'
+import { findSyncReceipt, syncReceiptHeaders, withSyncReceipt } from '#resources/sync/sync-receipt.js'
 import { archiveSyncReceipt } from '#routes/api/archives/schemas/schema-archive-sync-receipt.js'
 import { syncArchiveCapture } from '#routes/api/archives/sync-capture.js'
 import { bookmarkSyncReceipt, bookmarkSyncUpdate } from '../schemas/bookmark-sync.js'
@@ -15,6 +15,7 @@ import { syncEdit, validateSyncEdit } from '../sync-edit.js'
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  * @import { SchemaBookmarkRead } from '../schemas/schema-bookmark-read.js'
+ * @import { ArchiveSyncReceipt } from '#routes/api/archives/schemas/schema-archive-sync-receipt.js'
  */
 
 /**
@@ -105,6 +106,11 @@ export async function putBookmark (fastify, _opts) {
         if (Object.keys(request.body).length !== 1) {
           return reply.badRequest('Send archive capture separately from other keyed bookmark edits.')
         }
+        const intent = ['archive_capture', bookmarkId, request.body, request.query]
+        /** @type {ArchiveSyncReceipt | undefined} */
+        const prior = await findSyncReceipt(fastify.pg, fastify.httpErrors, ownerId, operationId, intent)
+        if (prior) return reply.code(200).send({ sync: prior })
+
         let archiveURL = capture === true ? undefined : capture.url
         const normalize = request.query.normalize && !request.query.exact_url
         // Normalize before opening the DB transaction so outbound network/cache I/O
@@ -126,7 +132,7 @@ export async function putBookmark (fastify, _opts) {
           fastify.httpErrors,
           ownerId,
           operationId,
-          ['archive_capture', bookmarkId, request.body, request.query],
+          intent,
           async id => {
             const receipt = await syncArchiveCapture({
               client,

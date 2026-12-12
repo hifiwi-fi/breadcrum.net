@@ -19,6 +19,33 @@ export const syncReceiptHeaders = /** @type {const} @satisfies {JSONSchema} */ (
 })
 
 /**
+ * Look up a retained receipt before doing external work. A miss is not authoritative;
+ * use withSyncReceipt to recheck under lock before applying the write.
+ *
+ * @template {object} T
+ * @param {PgClient} pg
+ * @param {FastifyInstance['httpErrors']} errors
+ * @param {string} ownerId
+ * @param {string} operationId
+ * @param {unknown} intent
+ * @returns {Promise<T | undefined>}
+ */
+export async function findSyncReceipt (pg, errors, ownerId, operationId, intent) {
+  // Check account eligibility and the receipt in the same snapshot, without row or advisory locks.
+  /** @type {QueryResult<{ matches: boolean | null, receipt: T | null }>} */
+  const prior = await pg.query(SQL`
+    select request_hash = sha256(convert_to(${JSON.stringify(intent)}::jsonb::text, 'utf8')) as matches, receipt
+    from users
+    left join sync_mutation_receipts on owner_id = users.id and operation_id = ${operationId.toLowerCase()}
+    where users.id = ${ownerId} and not users.disabled
+  `)
+  const existing = prior.rows[0]
+  if (!existing) throw errors.forbidden('Account is unavailable for sync.')
+  if (existing.matches === false) throw errors.conflict('This operation ID already belongs to a different intent.')
+  return existing.receipt ?? undefined
+}
+
+/**
  * Run a keyed sync write inside the caller's transaction with lifetime-bounded idempotency.
  * Replays the stored receipt if `(ownerId, operationId)` already succeeded with the same `intent`,
  * or fails with `409 Conflict` if the same key is reused for a different `intent`.
@@ -46,17 +73,9 @@ export async function withSyncReceipt (client, errors, ownerId, operationId, int
       'breadcrum:sync-mutation:' || ${ownerId}::uuid::text || ':' || ${id}::uuid::text, 0
     ))
   `)
-  /** @type {QueryResult<{ matches: boolean, receipt: T }>} */
-  const prior = await client.query(SQL`
-    select request_hash = sha256(convert_to(${intentJSON}::jsonb::text, 'utf8')) as matches, receipt
-    from sync_mutation_receipts
-    where owner_id = ${ownerId} and operation_id = ${id}
-  `)
-  const existing = prior.rows[0]
-  if (existing) {
-    if (!existing.matches) throw errors.conflict('This operation ID already belongs to a different intent.')
-    return existing.receipt
-  }
+  /** @type {T | undefined} */
+  const existing = await findSyncReceipt(client, errors, ownerId, id, intent)
+  if (existing) return existing
 
   const receipt = await apply(id)
   await client.query(SQL`

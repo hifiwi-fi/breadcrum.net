@@ -41,12 +41,15 @@ Each entry in `changes` is either:
 - `{"op": "delete", "bookmark_id": "..."}` — remove that bookmark and its local children.
 
 Save the page's changes and `next_cursor` together, and keep paging while `has_more` is `true`.
+`has_more: false` ends the current pass; changes committed during paging can arrive on the next poll.
 
 ### Handling pull errors
 
 - **`401`**: Re-authenticate the user without discarding local data or pending edits.
 - **`400 invalid_sync_cursor`**: The token is malformed, belongs to another account, or was sent to the wrong endpoint.
-- **`410 sync_reset_required`**: The cursor is older than the server's retention window (default 90 days) or the account was reset.
+- **`400 FST_ERR_VALIDATION`**: A required query parameter is missing or a query value is outside the schema's limits.
+- **`410 sync_reset_required`**: The server pruned a bookmark deletion the client has not seen, or the account's sync generation changed.
+  The server retains deletion records for 90 days by default; a cursor does not expire solely because of its age.
   Stage a fresh bootstrap from step 1 while preserving any local unsent edits.
 
 ## Pushing changes safely

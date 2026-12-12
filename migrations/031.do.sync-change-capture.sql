@@ -299,6 +299,22 @@ after insert or update or delete on episodes
 for each row execute function sync_capture_resource('episode');
 comment on trigger sync_capture_episodes on episodes is 'Refreshes parent bookmark metadata and captures episode hard deletes, including cascades.';
 
+create or replace function prune_tags() returns trigger
+language plpgsql
+as $$
+begin
+  -- Serialize pruners and conflict with the tag foreign key's key-share lock.
+  perform from tags where id = old.tag_id for update;
+  if found then
+    -- A separate statement gets a fresh READ COMMITTED snapshot after waiting.
+    delete from tags
+    where id = old.tag_id
+      and not exists (select from bookmarks_tags where tag_id = old.tag_id);
+  end if;
+  return null;
+end
+$$;
+
 create trigger sync_capture_tag_deletes
 after delete on tags
 for each row execute function sync_capture_resource('tag');
@@ -340,7 +356,4 @@ comment on column sync_mutation_receipts.owner_id is 'Authenticated account that
 comment on column sync_mutation_receipts.operation_id is 'Stable UUID chosen by the client before its first upload attempt.';
 comment on column sync_mutation_receipts.request_hash is 'SHA-256 digest of the canonical request for detecting reuse of an operation ID with a different intent.';
 comment on column sync_mutation_receipts.receipt is 'Original outcome, affected IDs, and field dispositions, without bookmark text or tag names.';
-comment on column sync_mutation_receipts.created_at is 'Time the receipt was recorded, enabling scheduled retention pruning.';
-
-create index sync_mutation_receipts_by_created_at on sync_mutation_receipts (created_at);
-comment on index sync_mutation_receipts_by_created_at is 'Supports scheduled retention pruning of expired mutation receipts.';
+comment on column sync_mutation_receipts.created_at is 'Time the receipt was recorded.';
