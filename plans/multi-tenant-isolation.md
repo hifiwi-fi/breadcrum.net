@@ -9,6 +9,8 @@ Tracking issue: [hifiwi-fi/breadcrum.net#960](https://github.com/hifiwi-fi/bread
 2. [Schema integrity (#966)](https://github.com/hifiwi-fi/breadcrum.net/pull/966) enforces same-tenant links with composite foreign keys and limits pruning to the deleted link's tag in a single transactional migration (`033`).
    Application writers pass `owner_id` explicitly when inserting or deleting `bookmarks_tags` rows.
    A direct database test in `src/resources/tenant-integrity.test.js` verifies cross-tenant foreign-key rejections and scoped tag pruning.
+3. [Pagination indexes (#967)](https://github.com/hifiwi-fi/breadcrum.net/pull/967) adds `(owner_id, created_at desc)` indexes for bookmarks, archives, and episodes in a single migration (`034`).
+   These avoid scanning and sorting a tenant's entire library on paginated list queries without changing sort tie-breaks or cursor semantics.
 
 ## Baseline
 
@@ -100,7 +102,7 @@ Coordinate migration numbering with other pending migrations before merging and 
    - `users (id, default_podcast_feed_id)` referencing `podcast_feeds (owner_id, id)`.
 4. Update `prune_tags()` to scope deletion to `OLD.tag_id` and `OLD.owner_id` instead of scanning all tenants.
 5. Enable the standard `btree_gin` extension and update full-text search indexes on `bookmarks`, `archives`, and `episodes` to `USING gin (owner_id, tsv)`.
-6. Add tenant-leading composite pagination indexes such as `bookmarks (owner_id, created_at desc)`.
+6. Add tenant-leading `(owner_id, created_at desc)` pagination indexes on `bookmarks`, `archives`, and `episodes`.
 7. Scope the `auth_tokens` lookup and last-seen update in `src/plugins/api/jwt.js` to both the token ID and its owner.
 
 ### Phase 2: Role Separation and Resource Guardrails
