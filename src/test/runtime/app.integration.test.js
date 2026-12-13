@@ -1,4 +1,5 @@
 /**
+ * @import { LookupAllOptions } from 'node:dns'
  * @import { AddressInfo } from 'node:net'
  * @import { QueryResult } from 'pg'
  * @import { RuntimeConfig } from '#config/env-schema.js'
@@ -6,6 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import dns from 'node:dns/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { execFile, spawn } from 'node:child_process'
@@ -16,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { PgBoss } from 'pg-boss'
+import { Client, MockAgent } from 'undici'
 import { createApp } from '#test/helper.js'
 import { loadConfig } from '#config/config.js'
 import { integrationFixture } from '../integration-fixture.js'
@@ -135,14 +138,19 @@ test('unified role application integration', { timeout: 120000 }, async t => {
   })
 
   await t.test('all: real authenticated API enqueue completes in a native worker in the same PID', { timeout: 30000 }, async t => {
-    const page = createServer((_request, response) => {
-      response.setHeader('Content-Type', 'text/html')
-      response.end('<!doctype html><html><head><title>Unified runtime integration</title></head><body><p>A local test page.</p></body></html>')
-    })
-    page.listen(0, '127.0.0.1')
-    await once(page, 'listening')
-    t.after(() => new Promise(resolve => page.close(resolve)))
-    const pageAddress = /** @type {AddressInfo} */ (page.address())
+    // Mock the upstream page without exempting loopback from the worker's destination check.
+    const pageUrl = new URL('https://runtime.example/article')
+    const upstream = new MockAgent()
+    upstream.disableNetConnect()
+    t.after(() => upstream.close())
+    const page = upstream.get(pageUrl.origin)
+    page.intercept({ method: 'GET', path: pageUrl.pathname }).reply(200,
+      '<!doctype html><html><head><title>Unified runtime integration</title></head><body><p>A test page.</p></body></html>',
+      { headers: { 'content-type': 'text/html' } })
+    const lookup = dns.lookup
+    t.mock.method(dns, 'lookup', (/** @type {string} */ hostname, /** @type {LookupAllOptions} */ options) =>
+      hostname === pageUrl.hostname ? Promise.resolve([{ address: '93.184.215.14', family: 4 }]) : lookup(hostname, options))
+    t.mock.method(Client.prototype, 'request', page.request.bind(page))
     const config = loadConfig('all', { ...isolated, envData: api })
     const app = await createApp({ role: 'all', config, serverOptions: { logger: false } })
     t.after(() => app.close())
@@ -183,7 +191,7 @@ test('unified role application integration', { timeout: 120000 }, async t => {
       method: 'PUT',
       url: '/api/bookmarks?meta=true&episode=false&archive=false&exact_url=true',
       headers: { authorization },
-      payload: { url: `http://127.0.0.1:${pageAddress.port}/article` },
+      payload: { url: pageUrl.href },
     })
     assert.equal(response.statusCode, 201, response.body)
     /** @type {{data: TypeBookmarkReadClient}} */
@@ -199,6 +207,7 @@ test('unified role application integration', { timeout: 120000 }, async t => {
     /** @type {QueryResult<{title: string, done: boolean}>} */
     const bookmarks = await app.pg.query('select title, done from bookmarks where id = $1', [body.data.id])
     assert.deepEqual(bookmarks.rows, [{ title: 'Unified runtime integration', done: true }])
+    upstream.assertNoPendingInterceptors()
     await app.close()
     await fixture.assertDisconnected()
   })

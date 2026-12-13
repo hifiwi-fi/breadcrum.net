@@ -1,6 +1,4 @@
-// @ts-ignore
-import jsonfeedToRSS from 'jsonfeed-to-rss'
-import cleanDeep from 'clean-deep'
+import { getRss } from './get-rss.js'
 import { getFeedQuery } from './feed-query.js'
 import { getEpisodesQuery } from '../../episodes/episode-query-get.js'
 import { getFeedUrl, getFeedHtmlUrl, getFeedImageUrl } from '../feed-urls.js'
@@ -11,6 +9,22 @@ import { getEpisodeUrl, getEpisodePermalinkUrl } from './episode/_episode/episod
 
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
+ * @import { QueryResult } from 'pg'
+ * @import { PodcastFeed } from './get-rss.js'
+ * @import { TypeEpisodeRead } from '../../episodes/schemas/schema-episode-read.js'
+ * @import { TypeFeedRead } from '../schemas/schema-feed-read.js'
+ */
+
+/**
+ * @typedef {Pick<TypeFeedRead, 'id' | 'explicit' | 'token' | 'default_feed'> & {
+ *   title: string | null, description: string | null, image_url: string | null, owner_name: string
+ * }} FeedRow
+ * @typedef {Pick<Required<TypeEpisodeRead>, 'id' | 'url' | 'created_at' | 'display_title'> & {
+ *   bookmark: TypeEpisodeRead['bookmark'] & { id: string },
+ *   size_in_bytes: number | null, duration_in_seconds: string | null,
+ *   src_type: string | null, ext: string | null, text_content: string | null,
+ *   thumbnail: string | null, mime_type: string | null, filename: string | null
+ * }} EpisodeRow
  */
 
 /**
@@ -51,13 +65,6 @@ export async function getFeed (fastify, _opts) {
       },
     },
     async function getFeedHandler (request, reply) {
-      // const { userId, token: userProvidedToken } = request.feedTokenUser
-
-      /** @type {{
-        userId: string
-        token: string,
-      }} Added in autohook */
-      // @ts-ignore
       const feedTokenUser = request.feedTokenUser
 
       const userId = feedTokenUser?.userId ?? request?.user?.id
@@ -77,6 +84,7 @@ export async function getFeed (fastify, _opts) {
 
       const feedQuery = getFeedQuery({ feedId, ownerId: userId })
 
+      /** @type {[QueryResult<EpisodeRow>, QueryResult<FeedRow>]} */
       const [episodesResults, feedResults] = await Promise.all([
         fastify.pg.query(episodesQuery),
         fastify.pg.query(feedQuery),
@@ -97,19 +105,22 @@ export async function getFeed (fastify, _opts) {
       const transport = fastify.config.TRANSPORT
       const host = fastify.config.HOST
 
+      const image = getFeedImageUrl({ transport, host, imageUrl: pf.image_url ?? undefined })
+
+      /** @type {PodcastFeed} */
       const jsonfeed = {
-        version: 'https://jsonfeed.org/version/1',
-        title: getFeedTitle({ title: pf.title }),
+        version: 'https://jsonfeed.org/version/1.1',
+        title: getFeedTitle({ title: pf.title ?? undefined }),
         home_page_url: getFeedHtmlUrl({ transport, host, feedId }),
-        description: getFeedDescription({ description: pf.description, defaultFeed: pf.default_feed }),
-        icon: getFeedImageUrl({ transport, host, imageUrl: pf.image_url }),
-        favicon: getFeedImageUrl({ transport, host, imageUrl: pf.image_url }),
+        description: getFeedDescription({ description: pf.description ?? undefined, defaultFeed: pf.default_feed }),
+        icon: image,
+        favicon: image,
         feed_url: getFeedUrl({ transport, host, userId, token, feedId: pf.id }),
-        author: {
-          name: pf.username,
+        authors: [{
+          name: pf.owner_name,
           url: getBookmarksUrl({ transport, host }),
-          avatar: getFeedImageUrl({ transport, host, imageUrl: pf.image_url }),
-        },
+          avatar: image,
+        }],
         _itunes: {
           explicit: pf.explicit,
           block: true,
@@ -135,15 +146,15 @@ export async function getFeed (fastify, _opts) {
               url: bookmarkPermalink,
               title: ep.display_title,
               content_text: contentText,
-              date_published: ep.created_at,
-              image: ep.thumbnail,
-              // @ts-ignore
-              attachments: cleanDeep([{
+              date_published: ep.created_at.toISOString(),
+              image: ep.thumbnail || undefined,
+              attachments: [{
                 url: getEpisodeUrl({ transport, host, userId, token, feedId: pf.id, episodeId: ep.id }),
-                mime_type: ep.mime_type ?? fallbackMimeType,
-                title: ep.filename,
-                duration_in_seconds: ep.duration_in_seconds,
-              }]),
+                mime_type: ep.mime_type ?? fallbackMimeType ?? 'application/octet-stream',
+                title: ep.filename || undefined,
+                size_in_bytes: ep.size_in_bytes ?? undefined,
+                duration_in_seconds: ep.duration_in_seconds != null ? Number(ep.duration_in_seconds) : undefined,
+              }],
             }
           })
           : [{ // Placeholder show so people can subscribe to empty feeds.
@@ -151,14 +162,13 @@ export async function getFeed (fastify, _opts) {
               url: `${transport}://${host}/bookmarks`,
               title: 'Breadcum.net placeholder episode',
               content_text: 'This episode will disapear when you create your first breadcrum episode. Its added so that you can subscribe to your podcast feed URL before you add any episodes.',
-              date_published: new Date('2022-09-24T19:30:24.654Z'),
-              // @ts-ignore
-              attachments: cleanDeep([{
+              date_published: '2022-09-24T19:30:24.654Z',
+              attachments: [{
                 url: getEpisodeUrl({ transport, host, userId, token, feedId: pf.id, episodeId: 'placeholder' }),
                 mime_type: 'video/mp4',
                 title: 'never-gonna-give-you-up.mp4',
                 duration_in_seconds: 212,
-              }]),
+              }],
             }],
       }
 
@@ -193,6 +203,3 @@ export async function getFeed (fastify, _opts) {
     }
   )
 }
-
-// @ts-ignore
-const getRss = (jsonfeed) => jsonfeedToRSS(jsonfeed, { itunes: true })

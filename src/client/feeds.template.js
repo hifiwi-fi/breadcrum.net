@@ -1,12 +1,12 @@
 /**
  * @import { DataDeps, TemplateAsyncIterator } from '@domstack/static/types.js'
+ * @import { AtomJSONFeed } from 'jsonfeed-to-rss/types.js'
+ * @import { UndefinedOnPartialDeep } from 'type-fest'
  * @import { FeedData } from './globals/global.data.js'
  * @import { GlobalVars } from './globals/global.vars.js'
  */
 
-/** @type {(feed: any) => string} */
-// @ts-ignore - jsonfeed-to-atom has no type definitions
-import jsonfeedToAtom from 'jsonfeed-to-atom'
+import { jsonfeedToAtom } from 'jsonfeed-to-rss'
 
 /**
  * @typedef {GlobalVars & {
@@ -36,17 +36,18 @@ export default async function * feedsTemplate (args) {
 
   const baseUrl = `${transport}://${host}`
 
+  /** @type {UndefinedOnPartialDeep<AtomJSONFeed>} */
   const jsonFeed = {
-    version: 'https://jsonfeed.org/version/1',
+    version: 'https://jsonfeed.org/version/1.1',
     title: siteName,
     home_page_url: baseUrl,
     feed_url: `${baseUrl}/feed.json`,
     description: siteDescription,
-    author: {
+    authors: [{
       name: authorName,
       url: authorUrl,
       avatar: authorImgUrl,
-    },
+    }],
     items: feedPosts.map(page => ({
       date_published: page.publishDate,
       title: page.title,
@@ -61,8 +62,9 @@ export default async function * feedsTemplate (args) {
     outputName: 'feed.json',
   }
 
+  // The Atom converter treats undefined optional fields as absent.
   yield {
-    content: jsonfeedToAtom(jsonFeed),
+    content: jsonfeedToAtom(/** @type {AtomJSONFeed} */ (jsonFeed)),
     outputName: 'feed.xml',
   }
 }

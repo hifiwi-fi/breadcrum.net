@@ -73,7 +73,7 @@ export default function defaultRootLayout ({
 
     <link rel="alternate" title="${siteName} Blog (JSON Feed)" type="application/json" href="/feed.json">
     <link rel="alternate" title="${siteName} Blog (JSON Feed)" type="application/feed+json" href="/feed.json">
-    <link rel="alternate" title="${siteName} Blog (RSS Feed)" type="application/rss+xml" href="/feed.xml">
+    <link rel="alternate" title="${siteName} Blog (Atom Feed)" type="application/atom+xml" href="/feed.xml">
 
     <link rel="search" type="application/opensearchdescription+xml" href="/opensearch.xml" title="${siteName}">
 
