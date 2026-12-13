@@ -1,67 +1,70 @@
 // Search Name: URL Validation Rules
 
 import dns from 'node:dns/promises'
+import { isIP } from 'node:net'
+import { setTimeout } from 'node:timers/promises'
 import ipaddr from 'ipaddr.js'
 
+/** @import { LookupAddress } from 'node:dns' */
+/** @import { LookupFunction } from 'node:net' */
 /** @import { FastifyBaseLogger } from 'fastify' */
 
-// List of blocked IP ranges
-const blockedIPRanges = [
-  '127.0.0.0/8',   // Loopback
-  '::1/128',       // IPv6 Loopback
-  '10.0.0.0/8',    // Private network
-  '172.16.0.0/12', // Private network
-  '192.168.0.0/16', // Private network
-  '169.254.0.0/16', // Link-local
-  'fc00::/7',      // IPv6 Unique local
-  'fe80::/10',     // IPv6 Link-local
-  '224.0.0.0/4',   // Multicast
-  'ff00::/8',      // IPv6 Multicast
-  '100.64.0.0/10', // Carrier-grade NAT
-  '192.0.2.0/24',  // Documentation
-  '198.18.0.0/15', // Benchmark testing
-  '203.0.113.0/24', // Documentation
-  '240.0.0.0/4',   // Reserved
-]
+const globalIPv6 = ipaddr.IPv6.parseCIDR('2000::/3')
 
-// Blocked hostnames (e.g., cloud metadata)
-const blockedHostnames = [
-  '169.254.169.254',      // AWS Metadata
-  'metadata.google.internal', // GCP Metadata
-]
-
-// Function to check if an IP is in a blocked range
 /**
- * @param  {string}  ip
- * @return {Boolean}
+ * @param {URL} url
+ * @returns {Promise<[LookupAddress, ...LookupAddress[]]>}
  */
-function isBlockedIP (ip) {
-  const parsedIP = ipaddr.parse(ip)
-  for (const range of blockedIPRanges) {
-    if (parsedIP.match(ipaddr.parseCIDR(range))) {
-      return true
+async function resolvePublicHttpAddresses (url) {
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Destination requires an HTTP(S) URL without credentials')
+  }
+
+  const hostname = url.hostname.replace(/^\[|\]$/g, '')
+  if (hostname.replace(/\.$/, '') === 'metadata.google.internal') {
+    throw new Error('Destination cannot be a metadata endpoint')
+  }
+
+  const family = isIP(hostname)
+  const addresses = family ? [{ address: hostname, family }] : await dns.lookup(hostname, { all: true })
+  const [first, ...rest] = addresses
+  if (!first || addresses.some(({ address }) => {
+    const ip = ipaddr.process(address)
+    return ip.range() !== 'unicast' || (ip.kind() === 'ipv6' && !ip.match(globalIPv6))
+  })) {
+    throw new Error('Destination requires a public IP address')
+  }
+  return [first, ...rest]
+}
+
+/**
+ * Pin a client's connection to this URL's validated addresses while preserving Host and TLS identity.
+ * Create a new lookup for each redirect destination.
+ * @param {URL} url
+ * @returns {Promise<LookupFunction>}
+ */
+export async function createPublicHttpLookup (url) {
+  const hostname = url.hostname
+  const addresses = await resolvePublicHttpAddresses(url)
+
+  // Node skips lookup for IP literals, which were already checked above.
+  return (requestedHostname, options, callback) => {
+    if (requestedHostname.toLowerCase() !== hostname) {
+      return callback(new Error('Pinned lookup hostname does not match the validated destination'), [])
     }
-  }
-  return false
-}
 
-/**
- * @param  {string} hostname
- */
-async function dnsRebindingCheck (hostname) {
-  const firstResolution = await dns.lookup(hostname, { all: true })
-  await new Promise((resolve) => setTimeout(resolve, 1000)) // Wait 1 second
-  const secondResolution = await dns.lookup(hostname, { all: true })
-
-  const firstIPs = firstResolution.map((addr) => addr.address)
-  const secondIPs = secondResolution.map((addr) => addr.address)
-
-  if (!firstIPs.every((ip) => secondIPs.includes(ip))) {
-    throw new Error('DNS rebinding detected')
+    const family = options?.family === 'IPv4' ? 4 : options?.family === 'IPv6' ? 6 : options?.family
+    const matching = family ? addresses.filter(address => address.family === family) : addresses
+    const [first] = matching
+    if (!first) return callback(new Error('Pinned lookup has no address for the requested family'), [])
+    if (options?.all) return callback(null, matching)
+    callback(null, first.address, first.family)
   }
 }
 
 /**
+ * Best-effort precheck for callers that cannot pin DNS at connect time.
+ * Use createPublicHttpLookup instead when configuring a client connection.
  * @param {string} urlString
  * @param {FastifyBaseLogger} logger
  * @returns {Promise<boolean>}
@@ -69,34 +72,16 @@ async function dnsRebindingCheck (hostname) {
 export async function isNotSSRF (urlString, logger) {
   try {
     const url = new URL(urlString)
-
-    // Validate protocol
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-      return false // Only allow http and https
+    const first = await resolvePublicHttpAddresses(url)
+    await setTimeout(1000)
+    const second = await resolvePublicHttpAddresses(url)
+    if (!first.every(({ address }) => second.some(next => next.address === address))) {
+      throw new Error('DNS rebinding detected')
     }
-
-    // Block specific metadata endpoints
-    if (blockedHostnames.includes(url.hostname)) {
-      return false // Blocked hostname detected
-    }
-
-    // Resolve hostname to IP addresses
-    const addresses = await dns.lookup(url.hostname, { all: true })
-
-    // Validate each resolved IP
-    for (const { address } of addresses) {
-      if (isBlockedIP(address)) {
-        return false // Blocked IP detected
-      }
-    }
-
-    // Perform DNS rebinding check
-    await dnsRebindingCheck(url.hostname)
-
-    return true // Passed all checks, URL is safe
+    return true
   } catch (err) {
     const workingError = err instanceof Error ? err : new Error('Unknown Error Type', { cause: err })
     logger.warn({ err: workingError }, 'URL failed SSRF validation')
-    return false // Fail closed on error
+    return false
   }
 }
