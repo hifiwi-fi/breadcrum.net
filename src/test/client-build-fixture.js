@@ -9,8 +9,9 @@ import { JSDOM } from 'jsdom'
 /** @import { Results } from '@domstack/static/lib/builder.js' */
 
 /**
- * @typedef {{ title: string, url: string, date_published: string, content_html: string }} FeedItem
- * @typedef {{ title: string, home_page_url: string, items: FeedItem[] }} Feed
+ * @import { AtomJSONFeed } from 'jsonfeed-to-rss/types.js'
+ * @typedef {{ id: string, title: string, url: string, date_published: string, content_html: string }} FeedItem
+ * @typedef {Pick<AtomJSONFeed, 'title' | 'version' | 'authors'> & { home_page_url: string, items: FeedItem[] }} Feed
  */
 
 const origin = 'https://build.example.test'
@@ -137,11 +138,18 @@ export async function fullSite (t) {
 
   await t.test('JSON/Atom feeds and sitemap contain published content, not drafts or noindex archives', async () => {
     assert.equal(feed.title, 'Breadcrum')
+    assert.equal(feed.version, 'https://jsonfeed.org/version/1.1')
     assert.equal(feed.home_page_url, origin)
+    assert.ok(feed.authors?.[0]?.name)
+    assert.equal(Object.hasOwn(feed, 'author'), false)
     assert.equal(feed.items.length, 10)
     assert.equal(new Set(feed.items.map(item => item.url)).size, feed.items.length)
     const atom = await build.readOutput('feed.xml')
+    assert.deepEqual(xmlText(atom, 'feed > id'), [`${origin}/feed.xml`])
+    assert.deepEqual(xmlText(atom, 'feed > author > name'), [feed.authors[0].name])
+    assert.deepEqual(xmlText(atom, 'entry > id'), feed.items.map(item => item.id))
     assert.deepEqual(xmlText(atom, 'entry > title'), feed.items.map(item => item.title))
+    assert.deepEqual(xmlText(atom, 'entry > content[type="html"]'), feed.items.map(item => item.content_html))
     const sitemap = xmlText(await build.readOutput('sitemap.xml'), 'url > loc')
     assert.equal(new Set(sitemap).size, sitemap.length)
     assert.ok(sitemap.includes(`${origin}/docs/`))

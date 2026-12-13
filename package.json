@@ -122,7 +122,6 @@
     "@sentry/node": "^11.11.0",
     "@tanstack/preact-query": "^5.107.1",
     "abstract-cache-redis": "^2.0.0",
-    "clean-deep": "^3.4.0",
     "common-tags": "^1.8.2",
     "concat-stream": "^2.0.0",
     "dompurify": "^3.5.0",
@@ -139,8 +138,7 @@
     "ipaddr.js": "^2.5.0",
     "jsdom": "^31.0.0",
     "json-schema-to-ts": "^3.1.1",
-    "jsonfeed-to-atom": "^1.2.5",
-    "jsonfeed-to-rss": "^3.0.8",
+    "jsonfeed-to-rss": "^4.0.1",
     "mime-types": "^3.0.2",
     "nodemailer": "^10.4.0",
     "pg": "^8.23.1",
@@ -152,7 +150,8 @@
     "type-fest": "^6.0.0",
     "undici": "^8.12.4",
     "user-agents": "^2.1.237",
-    "useragent": "^2.3.0"
+    "useragent": "^2.3.0",
+    "xmlbuilder2": "^5.1.1"
   },
   "imports": {
     "#types/*.js": "./src/types/*.ts",
