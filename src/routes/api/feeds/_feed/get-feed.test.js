@@ -58,6 +58,9 @@ for (const rows of [[], episodes]) {
     assert.equal(item.id, hasEpisodes ? episodeId : `breadcrum.net:episode:placeholder:${feedId}:${userId}`)
     assert.equal(attachment.duration_in_seconds, hasEpisodes ? 30 : 212)
     assert.equal(attachment.size_in_bytes, hasEpisodes ? 1234 : undefined)
+    assert.equal(Object.hasOwn(attachment, 'size_in_bytes'), hasEpisodes)
+    assert.equal(Object.hasOwn(attachment, 'title'), !hasEpisodes)
+    assert.equal(Object.hasOwn(item, 'image'), false)
 
     const rss = await app.inject({ url: `${url}?format=rss`, headers: { accept: 'application/json' } })
     assert.equal(rss.statusCode, 200, rss.body)

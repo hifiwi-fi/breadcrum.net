@@ -10,7 +10,7 @@ import { getEpisodeUrl, getEpisodePermalinkUrl } from './episode/_episode/episod
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  * @import { QueryResult } from 'pg'
- * @import { JSONFeedWithExtensions } from 'jsonfeed-to-rss/types.js'
+ * @import { PodcastFeed } from './get-rss.js'
  * @import { TypeEpisodeRead } from '../../episodes/schemas/schema-episode-read.js'
  * @import { TypeFeedRead } from '../schemas/schema-feed-read.js'
  * @typedef {Pick<TypeFeedRead, 'id' | 'explicit' | 'token' | 'default_feed'> & {
@@ -104,7 +104,7 @@ export async function getFeed (fastify, _opts) {
 
       const image = getFeedImageUrl({ transport, host, imageUrl: pf.image_url ?? undefined })
 
-      /** @type {JSONFeedWithExtensions} */
+      /** @type {PodcastFeed} */
       const jsonfeed = {
         version: 'https://jsonfeed.org/version/1.1',
         title: getFeedTitle({ title: pf.title ?? undefined }),
@@ -144,13 +144,13 @@ export async function getFeed (fastify, _opts) {
               title: ep.display_title,
               content_text: contentText,
               date_published: ep.created_at.toISOString(),
-              ...(ep.thumbnail ? { image: ep.thumbnail } : {}),
+              image: ep.thumbnail || undefined,
               attachments: [{
                 url: getEpisodeUrl({ transport, host, userId, token, feedId: pf.id, episodeId: ep.id }),
                 mime_type: ep.mime_type ?? fallbackMimeType ?? 'application/octet-stream',
-                ...(ep.filename ? { title: ep.filename } : {}),
-                ...(ep.size_in_bytes != null ? { size_in_bytes: ep.size_in_bytes } : {}),
-                ...(ep.duration_in_seconds != null ? { duration_in_seconds: Number(ep.duration_in_seconds) } : {}),
+                title: ep.filename || undefined,
+                size_in_bytes: ep.size_in_bytes ?? undefined,
+                duration_in_seconds: ep.duration_in_seconds != null ? Number(ep.duration_in_seconds) : undefined,
               }],
             }
           })

@@ -1,13 +1,18 @@
 import { jsonfeedToRSSObject } from 'jsonfeed-to-rss/jsonfeed-to-rss-object.js'
 import { create } from 'xmlbuilder2'
 
-/** @import { JSONFeedWithExtensions } from 'jsonfeed-to-rss/types.js' */
+/**
+ * @import { JSONFeedWithExtensions } from 'jsonfeed-to-rss/types.js'
+ * @import { UndefinedOnPartialDeep } from 'type-fest'
+ * @typedef {UndefinedOnPartialDeep<JSONFeedWithExtensions>} PodcastFeed
+ */
 
-/** @param {JSONFeedWithExtensions} feed */
+/** @param {PodcastFeed} feed */
 export function getRss (feed) {
   // Private feeds aren't Apple directory submissions: categories, verified artwork,
   // and enclosure sizes aren't guaranteed. Keep the tags used by direct subscribers.
-  const { rss } = jsonfeedToRSSObject(feed, { itunes: false })
+  // The RSS converter omits undefined optional fields.
+  const { rss } = jsonfeedToRSSObject(/** @type {JSONFeedWithExtensions} */ (feed), { itunes: false })
   rss['@xmlns:itunes'] = 'http://www.itunes.com/dtds/podcast-1.0.dtd'
   const author = feed.authors?.[0]?.name
   Object.assign(rss.channel, {
