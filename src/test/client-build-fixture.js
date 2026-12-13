@@ -7,9 +7,9 @@ import { JSDOM } from 'jsdom'
 
 /** @import { TestContext } from 'node:test' */
 /** @import { Results } from '@domstack/static/lib/builder.js' */
+/** @import { AtomJSONFeed } from 'jsonfeed-to-rss/types.js' */
 
 /**
- * @import { AtomJSONFeed } from 'jsonfeed-to-rss/types.js'
  * @typedef {{ id: string, title: string, url: string, date_published: string, content_html: string }} FeedItem
  * @typedef {Pick<AtomJSONFeed, 'title' | 'version' | 'authors'> & { home_page_url: string, items: FeedItem[] }} Feed
  */

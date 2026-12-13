@@ -4,8 +4,9 @@ import { create } from 'xmlbuilder2'
 /**
  * @import { JSONFeedWithExtensions } from 'jsonfeed-to-rss/types.js'
  * @import { UndefinedOnPartialDeep } from 'type-fest'
- * @typedef {UndefinedOnPartialDeep<JSONFeedWithExtensions>} PodcastFeed
  */
+
+/** @typedef {UndefinedOnPartialDeep<JSONFeedWithExtensions>} PodcastFeed */
 
 /** @param {PodcastFeed} feed */
 export function getRss (feed) {

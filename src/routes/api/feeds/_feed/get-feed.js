@@ -13,6 +13,9 @@ import { getEpisodeUrl, getEpisodePermalinkUrl } from './episode/_episode/episod
  * @import { PodcastFeed } from './get-rss.js'
  * @import { TypeEpisodeRead } from '../../episodes/schemas/schema-episode-read.js'
  * @import { TypeFeedRead } from '../schemas/schema-feed-read.js'
+ */
+
+/**
  * @typedef {Pick<TypeFeedRead, 'id' | 'explicit' | 'token' | 'default_feed'> & {
  *   title: string | null, description: string | null, image_url: string | null, owner_name: string
  * }} FeedRow
