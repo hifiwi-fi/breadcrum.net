@@ -74,7 +74,7 @@ export function makeArchivePgBossP ({ fastify }) {
         if (archiveId && userId) {
           const errorQuery = SQL`
             update archives
-            set error = ${handledError.stack}, done = true
+            set error = 'Unable to fetch or extract this archive.', done = true
             where id = ${archiveId}
             and owner_id =${userId};`
           await pg.query(errorQuery)
