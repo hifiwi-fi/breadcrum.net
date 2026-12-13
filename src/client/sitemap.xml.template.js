@@ -1,4 +1,4 @@
-import builder from 'xmlbuilder'
+import { create } from 'xmlbuilder2'
 
 /**
  * @import { DataDeps, AsyncTemplateFunction } from '@domstack/static/types.js'
@@ -22,14 +22,12 @@ export default async ({
   },
   data: { sitemapPaths },
 }) => {
-  const sitemapObj = {
-    urlset: {
-      '@xmlns': 'http://www.sitemaps.org/schemas/sitemap/0.9',
-      url: sitemapPaths.map(path => ({
-        loc: `${baseUrl}/${path}${path && !path.endsWith('.html') ? '/' : ''}`,
-      })),
-    },
+  const urlset = create({ encoding: 'utf-8' })
+    .ele('urlset', { xmlns: 'http://www.sitemaps.org/schemas/sitemap/0.9' })
+  for (const path of sitemapPaths) {
+    const loc = `${baseUrl}/${path}${path && !path.endsWith('.html') ? '/' : ''}`
+    // xmlbuilder2 preserves entity-looking ampersands; URL text must round-trip literally.
+    urlset.ele('url').ele('loc').txt(loc.replaceAll('&', '&amp;'))
   }
-  const feed = builder.create(sitemapObj, { encoding: 'utf-8' })
-  return feed.end({ pretty: true, allowEmpty: false })
+  return urlset.end({ prettyPrint: true })
 }

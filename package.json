@@ -42,8 +42,7 @@
     "p-map": "^7.1.1",
     "releasearoni": "^0.2.0",
     "sentry": "^4.7.0",
-    "typescript": "^7.0.2",
-    "xmlbuilder": "^15.1.1"
+    "typescript": "^7.0.2"
   },
   "funding": {
     "type": "individual",
