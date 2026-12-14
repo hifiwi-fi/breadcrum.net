@@ -58,6 +58,14 @@ export function makeBookmarkPgBossP ({ fastify }) {
 
       log.info({ userId, bookmarkId, url, resolveBookmark, resolveArchive, resolveEpisode, userProvidedMeta: Boolean(userProvidedMeta), retryCount }, 'processing bookmark')
 
+      const bookmarkResult = await pg.query(SQL`
+        select id from bookmarks where id = ${bookmarkId} and owner_id = ${userId}
+      `)
+      if (bookmarkResult.rows.length === 0) {
+        log.info({ bookmarkId }, 'skipping stale bookmark job')
+        continue
+      }
+
       /** workingUrl is the URL to fetch subsequent data with. It is probably normalized but might not be. */
       const workingUrl = new URL(url)
 
