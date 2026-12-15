@@ -34,6 +34,14 @@ export function makeArchivePgBossP ({ fastify }) {
       const log = logger.child({ jobId: job.id, parentRequestId })
       const pg = fastify.pg
 
+      const archiveResult = await pg.query(SQL`
+        select id from archives where id = ${archiveId} and owner_id = ${userId}
+      `)
+      if (archiveResult.rows.length === 0) {
+        log.info({ archiveId }, 'skipping stale archive job')
+        continue
+      }
+
       const jobStartTime = performance.now()
 
       try {

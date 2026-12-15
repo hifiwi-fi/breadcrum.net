@@ -3,6 +3,7 @@
  * @import { WorkHandler } from '#resources/pgboss/types.js'
  * @import { ResolveEpisodeData } from '#resources/episodes/resolve-episode-queue.js'
  */
+import SQL from '@nearform/sql'
 import { getYTDLPDiscoveryMetadata } from '#resources/episodes/yt-dlp-api-client.js'
 import { youtubeRetryOptions } from '#resources/episodes/resolve-episode-queue.js'
 import { isYouTubeUrl } from '@bret/is-youtube-url'
@@ -37,6 +38,14 @@ export function makeEpisodePgBossP ({ fastify }) {
       })
 
       const pg = fastify.pg
+      const episodeResult = await pg.query(SQL`
+        select id from episodes where id = ${episodeId} and owner_id = ${userId}
+      `)
+      if (episodeResult.rows.length === 0) {
+        log.info({ episodeId }, 'skipping stale episode job')
+        continue
+      }
+
       const isYouTube = isYouTubeUrl(new URL(url))
       const retryOptions = isYouTube ? youtubeRetryOptions : undefined
 
