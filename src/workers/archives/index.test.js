@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { makeArchivePgBossP } from './index.js'
 
 /** @import { FastifyInstance } from 'fastify' */
+/** @import { SqlStatement } from '@nearform/sql' */
 /** @import { WorkHandler } from '#resources/pgboss/types.js' */
 /** @import { ResolveArchiveData } from '#resources/archives/resolve-archive-queue.js' */
 
@@ -10,7 +11,7 @@ import { makeArchivePgBossP } from './index.js'
 
 test('archive failures persist a public message and retain the original error for logs and retries', async t => {
   const error = t.mock.fn()
-  const query = t.mock.fn()
+  const query = t.mock.fn(async (/** @type {SqlStatement} */ _query) => ({ rows: [{ id: 'archive' }] }))
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({ info () {}, error }) },
     pg: { query },
@@ -26,8 +27,8 @@ test('archive failures persist a public message and retain the original error fo
   })
 
   await assert.rejects(worker([job]), /requires a public IP address/)
-  assert.equal(query.mock.callCount(), 1)
-  assert.match(query.mock.calls[0]?.arguments[0].text, /set error = 'Unable to fetch or extract this archive\.'/)
-  assert.deepEqual(query.mock.calls[0]?.arguments[0].values, ['archive', 'user'])
+  assert.equal(query.mock.callCount(), 2)
+  assert.match(query.mock.calls[1]?.arguments[0].text ?? '', /set error = 'Unable to fetch or extract this archive\.'/)
+  assert.deepEqual(query.mock.calls[1]?.arguments[0].values, ['archive', 'user'])
   assert.match(error.mock.calls[0]?.arguments[0].message, /requires a public IP address/)
 })
