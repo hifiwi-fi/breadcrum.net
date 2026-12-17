@@ -8,12 +8,15 @@ curl --fail --silent --show-error --retry 3 --max-time 30 \
   --output "$images"
 
 tag=$(python3 - "$images" <<'PY'
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 pattern = r'([0-9]+)\.([0-9]+)\.([0-9]+)-alpine([0-9]+)\.([0-9]+)'
 base = re.compile(rf'^FROM node:{pattern} AS base$', re.M)
+required_platforms = {('linux', 'amd64'), ('linux', 'arm64')}
 dockerfile = Path('Dockerfile')
 source = dockerfile.read_text()
 matches = list(base.finditer(source))
@@ -30,15 +33,57 @@ if not compatible:
     raise SystemExit(f'No official Node {current[0]} Alpine tags found without downgrading Node or Alpine')
 
 # Prefer the newest Node release, then the newest Alpine branch available for it.
-latest = max(compatible)
-if latest == current:
+candidates = sorted({v for v in compatible if v > current}, reverse=True)
+if not candidates:
     print('The Docker base image is already up to date', file=sys.stderr)
     raise SystemExit(0)
 
-major, minor, patch, alpine_major, alpine_minor = latest
-version = f'{major}.{minor}.{patch}-alpine{alpine_major}.{alpine_minor}'
-dockerfile.write_text(base.sub(f'FROM node:{version} AS base', source))
-print(version)
+selected = None
+for candidate in candidates:
+    major, minor, patch, alpine_major, alpine_minor = candidate
+    version = f'{major}.{minor}.{patch}-alpine{alpine_major}.{alpine_minor}'
+    image = f'docker.io/library/node:{version}'
+    result = subprocess.run(
+        ['docker', 'buildx', 'imagetools', 'inspect', '--raw', image],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        stderr = result.stderr.strip()
+        lower = stderr.lower()
+        if 'not found' in lower or 'manifest unknown' in lower:
+            print(f'{image} is not yet published on Docker Hub; skipping', file=sys.stderr)
+            continue
+        raise SystemExit(stderr or f'Failed to inspect {image}')
+
+    try:
+        manifest = json.loads(result.stdout)
+    except json.JSONDecodeError as err:
+        raise SystemExit(f'Failed to parse manifest for {image}: {err}') from err
+
+    manifests = manifest.get('manifests') if isinstance(manifest, dict) else None
+    if not isinstance(manifests, list):
+        manifests = []
+    platforms = {
+        (platform.get('os'), platform.get('architecture'))
+        for entry in manifests
+        if isinstance(entry, dict) and isinstance((platform := entry.get('platform')), dict)
+    }
+    missing = sorted(f'{os_name}/{arch}' for os_name, arch in required_platforms - platforms)
+    if missing:
+        print(f'{image} is missing required platforms on Docker Hub ({", ".join(missing)}); skipping', file=sys.stderr)
+        continue
+
+    selected = version
+    break
+
+if selected is None:
+    print('No newer official Node Alpine image is published on Docker Hub yet', file=sys.stderr)
+    raise SystemExit(0)
+
+dockerfile.write_text(base.sub(f'FROM node:{selected} AS base', source))
+print(selected)
 PY
 )
 if [ -z "$tag" ]; then
@@ -70,7 +115,6 @@ if [ -n "$remote" ]; then
 fi
 
 if [ "$actual" != "$expected" ]; then
-  docker buildx imagetools inspect "docker.io/library/node:$tag"
   git config user.name 'github-actions[bot]'
   git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
   git commit -m "$title"
