@@ -45,6 +45,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
         resolveArchive,
         resolveEpisode,
         userProvidedMeta,
+        initialMetadata,
         parentRequestId,
       } = job.data
 
@@ -330,33 +331,29 @@ export function makeBookmarkPgBossP ({ fastify }) {
           })
         }
 
-        // Update the rest
-        const bookmarkUpdates = []
+        const bookmarkUpdates = [SQL`done = true`]
 
-        bookmarkUpdates.push(SQL`done = true`)
-
-        if (pageMetadata?.title && !userProvidedMeta.title) {
-          bookmarkUpdates.push(SQL`title = ${pageMetadata.title}`)
+        // Compare each field at write time. Legacy jobs lack a safe baseline.
+        if (initialMetadata && pageMetadata.title && !userProvidedMeta.title) {
+          bookmarkUpdates.push(SQL`title = case when title is not distinct from ${initialMetadata.title}
+            then ${pageMetadata.title} else title end`)
         }
 
-        if (pageMetadata?.summary && !userProvidedMeta.summary) {
-          bookmarkUpdates.push(SQL`summary = ${pageMetadata?.summary}`)
+        if (initialMetadata && pageMetadata.summary && !userProvidedMeta.summary) {
+          bookmarkUpdates.push(SQL`summary = case when summary is not distinct from ${initialMetadata.summary}
+            then ${pageMetadata.summary} else summary end`)
         }
 
-        log.debug({ bookmarkUpdates }, 'Bookmark updates')
+        const bookmarkResolveQuery = SQL`
+          update bookmarks
+          set ${SQL.glue(bookmarkUpdates, ', ')}
+          where id = ${bookmarkId}
+            and owner_id = ${userId};
+        `
+        log.debug({ bookmarkResolveQuery }, 'Bookmark resolve query')
 
-        if (bookmarkUpdates.length > 0) {
-          const bookmarkResolveQuery = SQL`
-              update bookmarks
-              set ${SQL.glue(bookmarkUpdates, ' , ')}
-              where id = ${bookmarkId}
-              and owner_id =${userId};
-            `
-          log.debug({ bookmarkResolveQuery }, 'Bookmark resolve query')
-
-          const bookmarkResolveResult = await pg.query(bookmarkResolveQuery)
-          log.debug({ bookmarkResolveResult }, 'Bookmark resolved')
-        }
+        const bookmarkResolveResult = await pg.query(bookmarkResolveQuery)
+        log.debug({ bookmarkResolveResult }, 'Bookmark resolved')
 
         log.info(`Bookmark ${bookmarkId} for ${url} is ready.`)
       } else if (resolveBookmark) {
