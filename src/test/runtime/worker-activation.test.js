@@ -22,8 +22,8 @@ async function workerHarness (t, envData) {
   // Construct without starting: the instance has the real PgBoss shape but never opens a pool.
   const queueBoss = new PgBoss(config.DATABASE_URL)
   const boss = {
-    work: t.mock.method(queueBoss, 'work', async (/** @type {string} */ name, /** @type {unknown} */ handler) => {
-      assert.equal(typeof handler, 'function')
+    work: t.mock.method(queueBoss, 'work', async (/** @type {string} */ name, /** @type {unknown} */ options, /** @type {unknown} */ handler = undefined) => {
+      assert.equal(typeof (handler ?? options), 'function')
       assert.equal(app.hasDecorator('pgboss'), true)
       assert.equal(app.hasDecorator('otel'), true)
       assert.equal(app.hasDecorator('ytdlpCache'), true)
@@ -34,6 +34,7 @@ async function workerHarness (t, envData) {
       assert.deepEqual(options, { tz: 'UTC' })
       return `${name}:${cron}`
     }),
+    createQueue: t.mock.method(queueBoss, 'createQueue', async (/** @type {string} */ _name, /** @type {{ retryLimit?: number }} */ _options) => {}),
     offWork: t.mock.method(queueBoss, 'offWork', async () => {}),
     stop: t.mock.method(queueBoss, 'stop', async () => {}),
   }
@@ -70,12 +71,12 @@ async function workerHarness (t, envData) {
     fastify.addHook('preClose', lifecycle.stopIntake)
     fastify.addHook('onClose', lifecycle.close)
   }, { name: 'pgboss' }))
-  await app.register(workerPlugin)
-  return { app, boss }
+  return { app, boss, registerWorker: async () => { await app.register(workerPlugin) } }
 }
 
 test('workers activate only at ready with shared decorators and original schedules/concurrency', async t => {
-  const { app, boss } = await workerHarness(t)
+  const { app, boss, registerWorker } = await workerHarness(t)
+  await registerWorker()
   assert.equal(boss.work.mock.callCount(), 0)
   assert.equal(boss.schedule.mock.callCount(), 0)
   await app.ready()
@@ -85,6 +86,30 @@ test('workers activate only at ready with shared decorators and original schedul
   await app.close()
   assert.equal(boss.offWork.mock.callCount(), 5)
   assert.equal(boss.stop.mock.callCount(), 1)
+})
+
+test('Following queues, schedules, and consumers are activated only when enabled', async t => {
+  const { app, boss, registerWorker } = await workerHarness(t, { SOURCES_ENABLED: true, SOURCE_RESOLVER_EGRESS_RESTRICTED: true })
+  await registerWorker()
+  assert.equal(boss.createQueue.mock.callCount(), 0)
+  await app.ready()
+  const sources = ['dispatch-source-polls', 'reconcile-source-poll-fanout', 'poll-source', 'process-source-delivery', 'cleanup-orphan-sources']
+  assert.deepEqual(boss.createQueue.mock.calls.map(call => call.arguments[0]), sources)
+  assert.equal(boss.createQueue.mock.calls.find(call => call.arguments[0] === 'process-source-delivery')?.arguments[1]?.retryLimit, 0)
+  assert.deepEqual(boss.schedule.mock.calls.slice(2).map(call => call.arguments.slice(0, 2)), [
+    ['dispatch-source-polls', '* * * * *'], ['reconcile-source-poll-fanout', '* * * * *'], ['cleanup-orphan-sources', '*/15 * * * *'],
+  ])
+  assert.deepEqual(boss.work.mock.calls.slice(8).map(call => call.arguments[0]).sort(), [...sources].sort())
+  await app.close()
+  assert.equal(boss.offWork.mock.callCount(), 10)
+})
+
+test('Following worker startup requires an explicit restricted egress configuration', async t => {
+  const { boss, registerWorker } = await workerHarness(t, { SOURCES_ENABLED: true })
+  await assert.rejects(registerWorker, /require restricted resolver egress/)
+  assert.equal(boss.work.mock.callCount(), 0)
+  assert.equal(boss.schedule.mock.callCount(), 0)
+  assert.equal(boss.createQueue.mock.callCount(), 0)
 })
 
 test('job errors carry isolated user/job scopes without leaking into the surrounding request', async t => {
@@ -111,13 +136,15 @@ test('job errors carry isolated user/job scopes without leaking into the surroun
   Sentry.setOpenTelemetryContextAsyncContextStrategy()
   t.after(() => context.disable())
   Sentry.setUser({ id: 'request-user' })
-  const { app, boss } = await workerHarness(t, { SENTRY_WORKER_DSN: dsn })
+  const { app, boss, registerWorker } = await workerHarness(t, { SENTRY_WORKER_DSN: dsn })
+  await registerWorker()
   await app.ready()
   const handler = boss.work.mock.calls[0]?.arguments[1]
   assert.ok(typeof handler === 'function')
+  const { signal } = new AbortController()
   await Promise.all([
-    assert.rejects(handler([{ id: 'job-one', name: 'resolveEpisode', data: { userId: 'user-one', url: 'invalid-url' } }])),
-    assert.rejects(handler([{ id: 'job-two', name: 'resolveEpisode', data: { userId: 'user-two', url: 'invalid-url' } }])),
+    assert.rejects(handler([{ id: 'job-one', name: 'resolveEpisode', signal, data: { userId: 'user-one', url: 'invalid-url' } }]), { code: 'ERR_INVALID_URL' }),
+    assert.rejects(handler([{ id: 'job-two', name: 'resolveEpisode', signal, data: { userId: 'user-two', url: 'invalid-url' } }]), { code: 'ERR_INVALID_URL' }),
   ])
   assert.equal(await Sentry.flush(1000), true)
   assert.deepEqual(events.map(event => ({
@@ -132,7 +159,8 @@ test('job errors carry isolated user/job scopes without leaking into the surroun
 })
 
 test('partial consumer activation still owns and closes the shared boss', async t => {
-  const { app, boss } = await workerHarness(t)
+  const { app, boss, registerWorker } = await workerHarness(t)
+  await registerWorker()
   boss.work.mock.mockImplementationOnce(async () => { throw new Error('consumer startup failed') }, 2)
   await assert.rejects(async () => { await app.ready() }, /consumer startup failed/)
   await app.close()

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { afterEach, test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
   getGlobalDispatcher,
   MockAgent,
@@ -11,6 +14,9 @@ import {
   isRetryableYTDLPStatus,
   YTDLPAPIError,
 } from './yt-dlp-api-client.js'
+
+/** @import { RequestListener } from 'node:http' */
+/** @import { TestContext } from 'node:test' */
 
 const originalDispatcher = getGlobalDispatcher()
 
@@ -229,6 +235,81 @@ test('YTDLPAPIError handles non-JSON discover error responses', async () => {
       return true
     }
   )
+})
+
+/** @param {TestContext} t @param {RequestListener} handler */
+async function localDiscoveryEndpoint (t, handler) {
+  const server = createServer(handler)
+  server.listen(0, '127.0.0.1')
+  t.after(async () => {
+    const closed = once(server, 'close')
+    server.close()
+    server.closeAllConnections()
+    await closed
+  })
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  return `http://127.0.0.1:${address.port}`
+}
+
+for (const statusCode of [200, 503]) {
+  test(`Following discovery caps streamed HTTP ${statusCode} bodies before parsing or caching`, { timeout: 5000 }, async t => {
+    const endpoint = await localDiscoveryEndpoint(t, (_request, response) => {
+      response.writeHead(statusCode, { 'content-type': 'application/json' })
+      // No Content-Length or EOF: the byte cap must stop the stream while reading it.
+      response.write(Buffer.alloc(1024 * 1024 + 1, 'x'))
+    })
+    await assert.rejects(getYTDLPDiscoveryMetadata({
+      url: 'https://example.com/video',
+      medium: 'video',
+      ytDLPEndpoint: endpoint,
+      fromFollowedSource: true,
+      cache: { async get () {}, async set () { assert.fail('must not cache oversized metadata') } },
+    }), /discovery response exceeds byte limit/)
+  })
+}
+
+test('Following discovery aborts a streaming response at the application deadline', { timeout: 5000 }, async t => {
+  const deadline = new AbortController()
+  const timeout = new DOMException('resolver deadline expired', 'TimeoutError')
+  const timeoutSignal = t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+  let requests = 0
+  const endpoint = await localDiscoveryEndpoint(t, (_request, response) => {
+    requests++
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.write('{"title":', () => setImmediate().then(() => deadline.abort(timeout)))
+  })
+  await assert.rejects(getYTDLPDiscoveryMetadata({
+    url: 'https://example.com/video',
+    medium: 'video',
+    ytDLPEndpoint: endpoint,
+    fromFollowedSource: true,
+    maxRetries: 3,
+  }), timeout)
+  assert.equal(requests, 1)
+  assert.deepEqual(timeoutSignal.mock.calls.map(call => call.arguments), [[25_000]])
+})
+
+test('aborting a discovery job interrupts the retry wait and prevents another attempt', { timeout: 5000 }, async t => {
+  const controller = new AbortController()
+  const cancellation = new Error('job cancelled')
+  let requests = 0
+  const endpoint = await localDiscoveryEndpoint(t, (_request, response) => {
+    requests++
+    response.writeHead(503)
+    response.end('temporarily unavailable', () => setTimeout(() => controller.abort(cancellation), 50))
+  })
+  await assert.rejects(getYTDLPDiscoveryMetadata({
+    url: 'https://example.com/video',
+    medium: 'video',
+    ytDLPEndpoint: endpoint,
+    fromFollowedSource: true,
+    signal: controller.signal,
+    maxRetries: 3,
+    retryDelayMs: 10_000,
+  }), cancellation)
+  assert.equal(requests, 1)
 })
 
 test('isRetryableYTDLPStatus identifies temporary statuses', () => {

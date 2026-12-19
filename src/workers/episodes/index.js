@@ -5,11 +5,11 @@
  */
 import SQL from '@nearform/sql'
 import { getYTDLPDiscoveryMetadata } from '#resources/episodes/yt-dlp-api-client.js'
-import { youtubeRetryOptions } from '#resources/episodes/resolve-episode-queue.js'
+import { followedUpcomingJobId, maxFollowedUpcomingReschedules, youtubeRetryOptions } from '#resources/episodes/resolve-episode-queue.js'
 import { isYouTubeUrl } from '@bret/is-youtube-url'
 import { finalizeEpisode, finalizeEpisodeError } from './finaize-episode.js'
 import { resolveEpisodeEmbed } from './resolve-embed.js'
-import { upcomingCheck } from './handle-upcoming.js'
+import { followedUpcomingStartAfter, upcomingCheck } from './handle-upcoming.js'
 
 /**
  * pg-boss compatible episode processor
@@ -23,6 +23,8 @@ export function makeEpisodePgBossP ({ fastify }) {
   /** @type {WorkHandler<ResolveEpisodeData>} */
   return async function episodePgBossP (jobs) {
     for (const job of jobs) {
+      const { signal } = job
+      signal.throwIfAborted()
       const {
         userId,
         bookmarkTitle,
@@ -30,7 +32,13 @@ export function makeEpisodePgBossP ({ fastify }) {
         url,
         medium,
         parentRequestId,
+        fromFollowedSource,
+        followedUpcomingReschedules = 0,
       } = job.data
+
+      if (fromFollowedSource && !fastify.config.SOURCE_RESOLVER_EGRESS_RESTRICTED) {
+        throw new Error('Cannot resolve a feed entry without restricted resolver egress')
+      }
 
       const log = logger.child({
         jobId: job.id,
@@ -60,10 +68,14 @@ export function makeEpisodePgBossP ({ fastify }) {
           medium,
           ytDLPEndpoint: fastify.config.YT_DLP_API_URL,
           attempt: 0,
-          cache: fastify.ytdlpCache,
+          // Delayed Following jobs must recheck release status instead of reusing cached metadata.
+          ...(fromFollowedSource ? {} : { cache: fastify.ytdlpCache }),
           maxRetries: 0, // pg-boss handles retries
           parentRequestId,
+          fromFollowedSource,
+          signal,
         })
+        signal.throwIfAborted()
 
         if (!media.title) {
           throw new Error(`No media found for ${url}`)
@@ -73,16 +85,29 @@ export function makeEpisodePgBossP ({ fastify }) {
 
         if (upcomingData.isUpcoming) {
           fastify.otel.episodeUpcomingCounter.add(1)
-          const releaseTimestampDate = new Date(upcomingData.releaseTimestampMs)
+          if (fromFollowedSource && followedUpcomingReschedules >= maxFollowedUpcomingReschedules) {
+            const error = new Error('Following episode is still upcoming after the reschedule limit')
+            log.warn({ episodeId, followedUpcomingReschedules }, error.message)
+            signal.throwIfAborted()
+            await finalizeEpisodeError({ pg, error, episodeId, userId })
+            continue
+          }
+
+          const releaseTimestampDate = fromFollowedSource
+            ? followedUpcomingStartAfter(upcomingData.releaseTimestampMs)
+            : new Date(upcomingData.releaseTimestampMs)
+          const nextHop = followedUpcomingReschedules + 1
 
           log.info(`Episode ${episodeId} for ${url} is scheduled at ${releaseTimestampDate.toLocaleString()}. Rescheduling job.`)
 
           // Use pg-boss native scheduling - send a new job with startAfter
+          signal.throwIfAborted()
           await fastify.pgboss.queues.resolveEpisodeQ.send({
-            data: job.data,
+            data: fromFollowedSource ? { ...job.data, followedUpcomingReschedules: nextHop } : job.data,
             options: {
               startAfter: releaseTimestampDate,
-              ...(retryOptions ?? {})
+              ...(retryOptions ?? {}),
+              ...(fromFollowedSource ? { id: followedUpcomingJobId(episodeId, nextHop) } : {})
             }
           })
 
@@ -92,11 +117,13 @@ export function makeEpisodePgBossP ({ fastify }) {
 
         let oembed = null
         try {
-          oembed = await resolveEpisodeEmbed({ fastify, url })
+          oembed = await resolveEpisodeEmbed({ fastify, url, signal })
         } catch (err) {
+          signal.throwIfAborted()
           log.warn(err, 'Failed to resolve embed for episode')
         }
 
+        signal.throwIfAborted()
         await finalizeEpisode({
           pg,
           media,
@@ -113,6 +140,7 @@ export function makeEpisodePgBossP ({ fastify }) {
 
         log.info(`Episode ${episodeId} for ${url} is ready.`)
       } catch (err) {
+        signal.throwIfAborted()
         /** @type {Error} */
         const handledError = err instanceof Error ? err : new Error('Unknown error', { cause: err })
 
@@ -122,6 +150,7 @@ export function makeEpisodePgBossP ({ fastify }) {
 
         log.error(`Error extracting video for episode ${episodeId}`)
         log.error(handledError)
+        signal.throwIfAborted()
         await finalizeEpisodeError({
           pg,
           error: handledError,

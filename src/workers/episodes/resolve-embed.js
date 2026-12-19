@@ -33,9 +33,10 @@ const embedSanitizeConfig = {
  * @param {object} params
  * @param {FastifyInstance} params.fastify
  * @param {string} params.url
+ * @param {AbortSignal | undefined} [params.signal]
  * @returns {Promise<EmbedResult | null>}
  */
-export async function resolveEpisodeEmbed ({ fastify, url }) {
+export async function resolveEpisodeEmbed ({ fastify, url, signal }) {
   const cache = fastify.cache
 
   const embed = await resolveEmbed({
@@ -43,6 +44,7 @@ export async function resolveEpisodeEmbed ({ fastify, url }) {
     cache,
     cacheTtlMs: oembedCacheTtl,
     oembedProviders: defaultOembedProviders,
+    signal,
   })
 
   if (!embed) return null

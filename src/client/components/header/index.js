@@ -24,7 +24,7 @@ export const Header = () => {
   const state = useLSP()
   const queryClient = useQueryClient()
   const isFetching = useIsFetching()
-  const { flags } = useFlags()
+  const { flags, loading: flagsLoading, error: flagsError } = useFlags()
   const { pushState } = useSearchParams([])
 
   const handleSensitiveToggle = useCallback(() => {
@@ -119,6 +119,9 @@ export const Header = () => {
             <div><a onClick='${onPageNav}' class="bc-decoration-none" href='/bookmarks/'>🔖<span class='bc-header-link-text'> bookmarks</span></a></div>
             <div><a class="bc-decoration-none" href='/tags/'>🏷<span class='bc-header-link-text'> tags</span></a></div>
             <div><a class="bc-decoration-none" href='/feeds/'>📡<span class='bc-header-link-text'> feeds</span></a></div>
+            ${!flagsLoading && !flagsError && flags['following'] === true
+              ? html`<div><a class="bc-decoration-none" href="/following/" aria-label="Following">➕<span class="bc-header-link-text"> following</span></a></div>`
+              : null}
             <div class="bc-header-button"><${ToRead} toread=${state.toread} onToggleRead=${handleToreadToggle} /></div>
             <div class="bc-header-button"><${Star} starred=${state.starred} onToggleStar=${handleStarToggle}/></div>
             <div class="bc-header-button"><${Sensitive} sensitive=${state.sensitive} onToggleSensitive=${handleSensitiveToggle}/></div>

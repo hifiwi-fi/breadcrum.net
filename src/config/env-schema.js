@@ -53,6 +53,8 @@ export const envSchema = /** @type {const} @satisfies {JSONSchema} */ ({
     TRANSPORT: { enum: ['http', 'https'], default: 'http' },
     LISTEN_HOST: { type: 'string', default: '0.0.0.0' },
     PORT: { type: 'integer', minimum: 0, maximum: 65535, default: 3000 },
+    SOURCES_ENABLED: { type: 'boolean', default: false },
+    SOURCES_MAX_PER_USER: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
     METRICS: { type: 'integer', enum: [0, 1], default: 1 },
     METRICS_PORT: { type: 'integer', minimum: 1, maximum: 65535, default: 9091 },
     SHUTDOWN_TIMEOUT_MS: { type: 'integer', minimum: 1000, default: 45000 },

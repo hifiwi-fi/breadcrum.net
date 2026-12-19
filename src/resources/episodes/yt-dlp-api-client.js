@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, request as undiciRequest } from 'undici'
 import { isYouTubeUrl } from '@bret/is-youtube-url'
 
@@ -8,6 +9,9 @@ const ytdlpDispatcher = new Agent({
     autoSelectFamily: true,
   },
 })
+
+const followedDiscoveryDeadlineMs = 25_000
+const followedDiscoveryMaxBytes = 1024 * 1024
 
 // TODO: move the shared elements of this back into breadcrum
 
@@ -223,7 +227,7 @@ async function getYTDLPMetadataAttempt ({
   })
 
   if (response.statusCode !== 200) {
-    const body = await parseYTDLPErrorResponseBody(response.body)
+    const body = parseYTDLPErrorResponseBody(await response.body.text())
     throw new YTDLPAPIError({
       statusCode: response.statusCode,
       description: body.description,
@@ -258,6 +262,8 @@ async function getYTDLPMetadataAttempt ({
  * @param  {Number} [params.retryDelayMs] Delay between retries in milliseconds (default: 5000)
  * @param  {string | undefined} [params.parentRequestId] Breadcrum request ID to propagate for correlation.
  * @param  {Dispatcher} [params.dispatcher] Optional undici dispatcher, primarily for tests.
+ * @param  {boolean | undefined} [params.fromFollowedSource] Apply the limits for automatic discovery.
+ * @param  {AbortSignal | undefined} [params.signal]
  * @return {Promise<YTDLPDiscoveryMetadata>}
  */
 export async function getYTDLPDiscoveryMetadata ({
@@ -270,7 +276,15 @@ export async function getYTDLPDiscoveryMetadata ({
   retryDelayMs = 5000,
   parentRequestId,
   dispatcher,
+  fromFollowedSource,
+  signal,
 }) {
+  // The same deadline covers headers, body reads, and waits across all attempts.
+  if (fromFollowedSource) {
+    const deadline = AbortSignal.timeout(followedDiscoveryDeadlineMs)
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline
+  }
+
   // Discovery is fast and reliable for all sources — no YouTube-specific retry needed.
   // pg-boss handles job-level retries for workers; callers can pass maxRetries to override.
   const effectiveMaxRetries = maxRetries ?? 0
@@ -287,13 +301,21 @@ export async function getYTDLPDiscoveryMetadata ({
         cache,
         parentRequestId,
         dispatcher,
+        signal,
+        fromFollowedSource,
       })
     } catch (err) {
+      signal?.throwIfAborted()
       lastError = err
       const isLastAttempt = retryAttempt === effectiveMaxRetries
 
       if (!isLastAttempt) {
-        await new Promise(resolve => setTimeout(resolve, retryDelayMs))
+        try {
+          await delay(retryDelayMs, undefined, signal ? { signal } : undefined)
+        } catch (err) {
+          signal?.throwIfAborted()
+          throw err
+        }
       }
     }
   }
@@ -314,6 +336,8 @@ export async function getYTDLPDiscoveryMetadata ({
   }|undefined} [params.cache]
  * @param  {string|undefined} [params.parentRequestId] Breadcrum request ID to propagate for correlation.
  * @param  {Dispatcher|undefined} [params.dispatcher] Optional undici dispatcher.
+ * @param  {AbortSignal | undefined} [params.signal]
+ * @param  {boolean | undefined} [params.fromFollowedSource]
  * @return {Promise<YTDLPDiscoveryMetadata>}
  */
 async function getYTDLPDiscoveryMetadataAttempt ({
@@ -324,7 +348,10 @@ async function getYTDLPDiscoveryMetadataAttempt ({
   cache,
   parentRequestId,
   dispatcher,
+  signal,
+  fromFollowedSource,
 }) {
+  signal?.throwIfAborted()
   const cacheKey = {
     type: 'discover',
     url,
@@ -333,6 +360,7 @@ async function getYTDLPDiscoveryMetadataAttempt ({
   }
   const cachedMeta = await cache?.get(cacheKey)
 
+  signal?.throwIfAborted()
   if (cachedMeta) {
     return /** @type {YTDLPDiscoveryMetadata} */ (cachedMeta)
   }
@@ -351,10 +379,16 @@ async function getYTDLPDiscoveryMetadataAttempt ({
       ...(parentRequestId ? { 'X-Breadcrum-Request-Id': parentRequestId } : {}),
     },
     dispatcher: dispatcher ?? ytdlpDispatcher,
+    signal: signal ?? null,
   })
 
+  const text = fromFollowedSource
+    ? await readBoundedDiscoveryBody(response.body)
+    : await response.body.text()
+  signal?.throwIfAborted()
+
   if (response.statusCode !== 200) {
-    const body = await parseYTDLPErrorResponseBody(response.body)
+    const body = parseYTDLPErrorResponseBody(text)
     throw new YTDLPAPIError({
       statusCode: response.statusCode,
       description: body.description,
@@ -363,11 +397,25 @@ async function getYTDLPDiscoveryMetadataAttempt ({
     })
   }
 
-  const metadata = /** @type {YTDLPDiscoveryMetadata} */ (await response.body.json())
-
+  const metadata = /** @type {YTDLPDiscoveryMetadata} */ (JSON.parse(text))
   await cache?.set?.(cacheKey, metadata)
+  signal?.throwIfAborted()
 
   return metadata
+}
+
+/** @param {Dispatcher.ResponseData['body']} body */
+async function readBoundedDiscoveryBody (body) {
+  /** @type {Buffer[]} */
+  const chunks = []
+  let bytes = 0
+  // Exiting the iterator on overflow destroys the response stream.
+  for await (const chunk of /** @type {AsyncIterable<Buffer>} */ (body)) {
+    bytes += chunk.length
+    if (bytes > followedDiscoveryMaxBytes) throw new Error('yt-dlp-api discovery response exceeds byte limit')
+    chunks.push(chunk)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks, bytes))
 }
 
 /**
@@ -382,12 +430,10 @@ function getFormatArg (medium) {
 }
 
 /**
- * @param {{ text(): Promise<string> }} body
- * @returns {Promise<{ description: string, code: string|number|null }>}
+ * @param {string} text
+ * @returns {{ description: string, code: string|number|null }}
  */
-async function parseYTDLPErrorResponseBody (body) {
-  const text = await body.text()
-
+function parseYTDLPErrorResponseBody (text) {
   if (!text) {
     return parseYTDLPErrorBody(null)
   }

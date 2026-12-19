@@ -90,6 +90,7 @@ export function getEmbedCacheKey (url) {
  * @param {number | undefined} [params.maxHeight]
  * @param {{ get: (key: string) => Promise<unknown>, set: (key: string, value: EmbedResult | null, ttlMs: number) => Promise<void> | void } | undefined} [params.cache]
  * @param {number} [params.cacheTtlMs]
+ * @param {AbortSignal | undefined} [params.signal]
  * @returns {Promise<EmbedResult | null>}
  */
 export async function resolveEmbed ({
@@ -99,7 +100,9 @@ export async function resolveEmbed ({
   maxHeight,
   cache,
   cacheTtlMs = oembedCacheTtl,
+  signal,
 }) {
+  signal?.throwIfAborted()
   let parsedUrl
   try {
     parsedUrl = new URL(url)
@@ -110,6 +113,7 @@ export async function resolveEmbed ({
   const cacheKey = cache ? getEmbedCacheKey(parsedUrl.toString()) : null
   if (cache && cacheKey) {
     const cached = await cache.get(cacheKey)
+    signal?.throwIfAborted()
     const cachedValue = unwrapCacheValue(cached)
     if (cachedValue !== undefined) return cachedValue
   }
@@ -127,11 +131,13 @@ export async function resolveEmbed ({
       url: parsedUrl.toString(),
       maxWidth,
       maxHeight,
+      signal,
     })
   } catch {
-    oembed = null
+    signal?.throwIfAborted()
   }
 
+  signal?.throwIfAborted()
   if (cache && cacheKey) await cache.set(cacheKey, oembed, cacheTtlMs)
 
   return oembed
@@ -174,9 +180,10 @@ function findOembedProvider (url, providers) {
  * @param {string} params.url
  * @param {number | undefined} [params.maxWidth]
  * @param {number | undefined} [params.maxHeight]
+ * @param {AbortSignal | undefined} [params.signal]
  * @returns {Promise<EmbedResult | null>}
  */
-async function fetchOembed ({ provider, url, maxWidth, maxHeight }) {
+async function fetchOembed ({ provider, url, maxWidth, maxHeight, signal }) {
   const requestUrl = new URL(provider.endpoint)
   requestUrl.searchParams.set('url', url)
   requestUrl.searchParams.set('format', 'json')
@@ -187,11 +194,13 @@ async function fetchOembed ({ provider, url, maxWidth, maxHeight }) {
     headers: {
       Accept: 'application/json',
     },
+    signal: signal ?? null,
     // @ts-expect-error - undici's autoSelectFamily is not typed here
     autoSelectFamily: true,
   })
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
+    response.body.destroy()
     return null
   }
 

@@ -9,6 +9,11 @@ export const defaultFrontendFlags = /** @type {const} */ {
     default: false,
     description: 'Require an invite code to register',
   },
+  following: {
+    type: 'boolean',
+    default: false,
+    description: 'Show the Following page and navigation to signed-in users',
+  },
   service_notice_message: {
     type: 'string',
     default: '',

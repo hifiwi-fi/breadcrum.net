@@ -2,6 +2,15 @@
  * @import { YTDLPDiscoveryMetadata } from '#resources/episodes/yt-dlp-api-client.js'
  */
 
+const followedUpcomingMinDelayMs = 60_000
+
+/** @param {number} releaseTimestampMs */
+export function followedUpcomingStartAfter (releaseTimestampMs) {
+  const earliest = Date.now() + followedUpcomingMinDelayMs
+  const release = new Date(releaseTimestampMs).getTime()
+  return new Date(Number.isFinite(release) ? Math.max(release, earliest) : earliest)
+}
+
 /**
  * @param {object} params
  * @param {YTDLPDiscoveryMetadata} params.media

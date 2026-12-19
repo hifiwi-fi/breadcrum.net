@@ -28,6 +28,7 @@ import { defaultQueueOptions } from '../pgboss/default-job-options.js'
  *   resolveEpisode: boolean
  *   userProvidedMeta: UserProvidedMeta
  *   parentRequestId?: string | undefined
+ *   fromFollowedSource?: boolean
  * }} ResolveBookmarkData
  */
 
