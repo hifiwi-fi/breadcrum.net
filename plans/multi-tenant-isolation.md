@@ -10,6 +10,8 @@ Tracking issue: [hifiwi-fi/breadcrum.net#960](https://github.com/hifiwi-fi/bread
    A trigger fills in omitted bookmark-tag owners so older API and worker binaries can keep writing during a rollout.
    Validate historical links before dropping the old constraints; the migration rejects mismatches rather than silently repairing them.
    The PostgreSQL 17 integration test covers upgrade, rollback, legacy writes, and cascades.
+3. [Pagination indexes (#967)](https://github.com/hifiwi-fi/breadcrum.net/pull/967) adds concurrent `(owner_id, created_at desc)` indexes for bookmarks, archives, and episodes.
+   These support the timestamp range within a tenant without changing sort tie-breaks or cursor semantics.
 
 ## Baseline
 
@@ -101,7 +103,7 @@ Coordinate migration numbering with other pending migrations before merging and 
    - `users (id, default_podcast_feed_id)` referencing `podcast_feeds (owner_id, id)`.
 4. Update `prune_tags()` to scope deletion to `OLD.tag_id` and `OLD.owner_id` instead of scanning all tenants.
 5. Enable the standard `btree_gin` extension and update full-text search indexes on `bookmarks`, `archives`, and `episodes` to `USING gin (owner_id, tsv)`.
-6. Add tenant-leading composite pagination indexes such as `bookmarks (owner_id, created_at desc)`.
+6. Add tenant-leading `(owner_id, created_at desc)` pagination indexes on `bookmarks`, `archives`, and `episodes`.
 7. Scope the `auth_tokens` lookup and last-seen update in `src/plugins/api/jwt.js` to both the token ID and its owner.
 
 ### Phase 2: Role Separation and Resource Guardrails
