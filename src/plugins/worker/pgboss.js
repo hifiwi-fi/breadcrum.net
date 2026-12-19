@@ -14,6 +14,7 @@ import { resolveArchiveQName } from '#resources/archives/resolve-archive-queue.j
 import { resolveBookmarkQName } from '#resources/bookmarks/resolve-bookmark-queue.js'
 import { cleanupAuthTokensQName } from '#resources/auth-tokens/cleanup-auth-tokens-queue.js'
 import { cleanupStaleResolutionsQName } from '#resources/stale-resolutions/cleanup-stale-resolutions-queue.js'
+import { createRefreshGeoipQueue, refreshGeoipQName } from '#resources/geoip/refresh-geoip-queue.js'
 import { getSentryUserFromPgBossJobData } from '#plugins/shared/sentry-user-context.js'
 
 import { makeEpisodePgBossP } from '#workers/episodes/index.js'
@@ -21,8 +22,9 @@ import { makeArchivePgBossP } from '#workers/archives/index.js'
 import { makeBookmarkPgBossP } from '#workers/bookmarks/index.js'
 import { makeAuthTokenCleanupP } from '#workers/auth-tokens/index.js'
 import { makeStaleResolutionCleanupP } from '#workers/stale-resolutions/index.js'
+import { createGeoipRefreshConfig, makeGeoipRefreshProcessor } from '#workers/geoip/index.js'
 
-export { pgbossEnvSchema } from './pgboss.env-schema.js'
+export { geoipRefreshEnvSchema, pgbossEnvSchema } from './pgboss.env-schema.js'
 
 export default fp(async function workerPlugin (fastify) {
   const { boss, workers, track } = fastify.pgboss
@@ -78,6 +80,21 @@ export default fp(async function workerPlugin (fastify) {
 
     workers[cleanupAuthTokensQName].push(cleanupAuthTokensWorker)
     workers[cleanupStaleResolutionsQName].push(cleanupStaleResolutionsWorker)
+
+    // manage-geoip-schedule owns the shared schedule; replica config only controls consumption.
+    const config = fastify.config
+    if (!config.GEOIP_REFRESH_ENABLED) return
+    let geoip
+    try {
+      geoip = createGeoipRefreshConfig(config)
+    } catch {
+      fastify.log.warn('GeoIP refresh disabled: check MaxMind credentials and artifact storage configuration')
+      return
+    }
+    await createRefreshGeoipQueue(boss)
+    workers[refreshGeoipQName] = []
+    const processGeoip = track(maybeWrapWorker(refreshGeoipQName, makeGeoipRefreshProcessor(fastify, geoip)))
+    workers[refreshGeoipQName].push(await boss.work(refreshGeoipQName, processGeoip))
   })
 
   // Register batch observable callback for pg-boss queue metrics

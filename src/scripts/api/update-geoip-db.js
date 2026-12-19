@@ -5,7 +5,7 @@
 import { resolve, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { printHelpText } from 'argsclopts'
-import { updateGeoipDatabase } from '#lib/geoip-download.js'
+import { updateGeoipDatabase } from '#resources/geoip/geoip-download.js'
 
 const __dirname = import.meta.dirname
 

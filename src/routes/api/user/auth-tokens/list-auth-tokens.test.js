@@ -1,6 +1,7 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
 import { build } from '#test/helper.js'
+import { buildWithGeoipFixture } from '#test/geoip-fixture.js'
 import {
   createTestUser,
   createMultipleTokens,
@@ -25,19 +26,7 @@ function assertGeoipShape (geoip) {
 
 await suite('list auth tokens', async () => {
   await test('list auth tokens - basic functionality', async (t) => {
-    if (process.env['SKIP_GEOIP_TESTS'] === '1') {
-      t.skip('GeoIP database update failed; skipping GeoIP tests.')
-      return
-    }
-
-    const app = await build(t)
-    if (!app.hasDecorator('geoip')) {
-      if (process.env['CI']) {
-        t.skip('GeoIP database not available in CI; skipping enrichment checks.')
-        return
-      }
-      assert.fail('GeoIP plugin should decorate Fastify')
-    }
+    const app = await buildWithGeoipFixture(t)
 
     await t.test('returns paginated list of tokens', async (t) => {
       const user = await createTestUser(app, t)
@@ -103,11 +92,11 @@ await suite('list auth tokens', async () => {
       assert.ok(!('last_seen_micros' in token), 'last_seen_micros should not be anything')
     })
 
-    await t.test('enriches tokens with geoip when available', async (t) => {
+    await t.test('enriches tokens with geoip from the stored IP', async (t) => {
       const user = await createTestUser(app, t)
-      if (!user) return // Registration disabled
+      assert.ok(user, 'Should create a test user')
 
-      await app.pg.query('UPDATE auth_tokens SET ip = $1 WHERE owner_id = $2', ['1.1.1.1', user.userId])
+      await app.pg.query('update auth_tokens set ip = $1 where owner_id = $2', ['1.1.1.1', user.userId])
 
       const listRes = await app.inject({
         method: 'GET',
@@ -122,23 +111,12 @@ await suite('list auth tokens', async () => {
       const token = listBody.data[0]
 
       assertGeoipShape(token.geoip)
+      assert.strictEqual(token.geoip.country_iso, 'US')
     })
   })
 
   await test('list auth tokens - pagination', async (t) => {
-    if (process.env['SKIP_GEOIP_TESTS'] === '1') {
-      t.skip('GeoIP database update failed; skipping GeoIP tests.')
-      return
-    }
-
     const app = await build(t)
-    if (!app.hasDecorator('geoip')) {
-      if (process.env['CI']) {
-        t.skip('GeoIP database not available in CI; skipping enrichment checks.')
-        return
-      }
-      assert.fail('GeoIP plugin should decorate Fastify')
-    }
 
     await t.test('handles before cursor correctly', async (t) => {
       const user = await createTestUser(app, t)
