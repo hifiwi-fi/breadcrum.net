@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
+import { loadEnvironment } from '#config/config.js'
 
 /** @import { TestContext } from 'node:test' */
 
@@ -197,6 +198,12 @@ test('worktree setup and cleanup preserve existing env files and dangling links'
   assert.equal(await readlink(join(target, '.env')), missing)
   assert.match(runWorktreeDb('drop', target, main).stdout, /no database dropped/)
   await assert.rejects(readFile(missing), { code: 'ENOENT' })
+  await rm(join(target, '.env'))
+  await symlink(join(main, '.env'), join(target, '.env'))
+  const fourth = runScript('setup-worktree.sh', dir, env)
+  assert.equal(fourth.status, 0, fourth.stderr)
+  assert.equal(await readlink(join(target, '.env')), join(main, '.env'))
+  assert.match(runWorktreeDb('drop', target, main).stdout, /no database dropped/)
   assert.equal(await readFile(join(main, '.env'), 'utf8'), 'LOCAL_TEST=main\n')
 })
 
@@ -243,6 +250,43 @@ test('worktree database setup refuses non-master, remote and production sources'
   const mainCleanup = runWorktreeDb('drop', main, main, env)
   assert.equal(mainCleanup.status, 1)
   assert.match(mainCleanup.stderr, /cannot run on the main checkout/)
+})
+
+test('linked worktree database commands fail closed and managed settings cannot be overridden', async t => {
+  const { dir } = await fixture(t)
+  const dotEnvPath = join(dir, '.env')
+  const shared = join(dir, 'shared.env')
+  const script = fileURLToPath(new URL('migrate.js', import.meta.url))
+  const cwd = dir
+  await writeFile(join(dir, '.git'), 'gitdir: /unused\n')
+  const app = /** @param {NodeJS.ProcessEnv} processEnv */ (processEnv = {}) => loadEnvironment({ dotEnvPath, databaseCommand: 'app', processEnv })
+  const migrate = /** @param {NodeJS.ProcessEnv} env */ (env = {}, args = ['--help']) => spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8', timeout: 10_000 })
+
+  assert.throws(() => app(), /No explicit DATABASE_URL/)
+  assert.match(migrate().stderr, /No explicit PGDATABASE/)
+  await writeFile(shared, 'DATABASE_URL=postgres://localhost/shared\nPGDATABASE=shared\n')
+  await symlink(shared, dotEnvPath)
+  assert.throws(() => app(), /No explicit DATABASE_URL/)
+  assert.match(migrate().stderr, /No explicit PGDATABASE/)
+  assert.equal(app({ BREADCRUM_ALLOW_SHARED_DATABASE: '1' })['DATABASE_URL'], 'postgres://localhost/shared')
+  assert.throws(() => app({ DATABASE_URL: 'postgres://localhost/shared' }), /No explicit DATABASE_URL/)
+  assert.match(migrate({ PGDATABASE: 'shared' }).stderr, /No explicit PGDATABASE/)
+
+  await rm(dotEnvPath)
+  const name = 'breadcrum_worktree_example'
+  const url = `postgres://test@localhost:5432/${name}`
+  const managed = `BREADCRUM_WORKTREE_DATABASE=${name}\nDATABASE_URL=${url}\nPGDATABASE=${name}\nPGHOST=localhost\nPGPORT=5432\nPGUSER=test\nPGPASSWORD=\nPGSSLMODE=disable\n`
+  await writeFile(dotEnvPath, `${managed}PGHOST=127.0.0.1\n`)
+  assert.throws(() => app(), /database settings disagree/)
+  assert.match(migrate().stderr, /database settings disagree/)
+  await writeFile(dotEnvPath, managed)
+  assert.equal(app()['DATABASE_URL'], url)
+  assert.throws(() => app({ DATABASE_URL: 'postgres://localhost/shared' }), /Unset DATABASE_URL/)
+  assert.throws(() => app({ PGPORT: '5433' }), /Unset PGPORT/)
+  assert.match(migrate({ PGDATABASE: 'shared' }).stderr, /Unset PGDATABASE/)
+  assert.match(migrate({}, ['--database=shared']).stderr, /Do not override the connection/)
+  const help = migrate()
+  assert.equal(help.status, 0, help.stderr)
 })
 
 test('env linker handles spaced paths and preserves existing links', async t => {
