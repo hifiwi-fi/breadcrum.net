@@ -1,14 +1,14 @@
 /**
- * @import { AddressInfo } from 'node:net'
+ * @import { LookupAllOptions } from 'node:dns'
  * @import { QueryResult } from 'pg'
  * @import { Job } from 'pg-boss'
  * @import { ResolveBookmarkData } from '#resources/bookmarks/resolve-bookmark-queue.js'
  * @import { TypeBookmarkReadClient } from '#routes/api/bookmarks/schemas/schema-bookmark-read.js'
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer } from 'node:http'
+import dns from 'node:dns/promises'
 import { test } from 'node:test'
+import { Client, MockAgent } from 'undici'
 import { loadConfig } from '#config/config.js'
 import { createApp, config } from '#test/helper.js'
 import { integrationFixture } from '#test/integration-fixture.js'
@@ -32,14 +32,14 @@ test('delayed bookmark metadata fills only unchanged fields', { timeout: 30000 }
   })
   closeApp = () => api.close()
 
-  const page = createServer((_request, response) => {
-    response.setHeader('Content-Type', 'text/html')
-    response.end('<!doctype html><html><head><title>Fetched title</title><meta name="description" content="Fetched summary"></head><body></body></html>')
-  })
-  page.listen(0, '127.0.0.1')
-  await once(page, 'listening')
-  t.after(() => new Promise(resolve => page.close(resolve)))
-  const { port } = /** @type {AddressInfo} */ (page.address())
+  const upstream = new MockAgent()
+  upstream.disableNetConnect()
+  t.after(() => upstream.close())
+  const page = upstream.get('https://runtime.example')
+  const lookup = dns.lookup
+  t.mock.method(dns, 'lookup', (/** @type {string} */ hostname, /** @type {LookupAllOptions} */ options) =>
+    hostname === 'runtime.example' ? Promise.resolve([{ address: '93.184.215.14', family: 4 }]) : lookup(hostname, options))
+  t.mock.method(Client.prototype, 'request', page.request.bind(page))
 
   /** @type {QueryResult<{id: string}>} */
   const users = await api.pg.query("insert into users (username, email, password) values ('metadata', 'metadata@example.invalid', 'test-only') returning id")
@@ -63,7 +63,10 @@ test('delayed bookmark metadata fills only unchanged fields', { timeout: 30000 }
   ]
   for (const [index, scenario] of cases.entries()) {
     await t.test(scenario.name, async () => {
-      const url = `http://127.0.0.1:${port}/${index}/${'a'.repeat(300)}`
+      const url = `https://runtime.example/${index}/${'a'.repeat(300)}`
+      page.intercept({ method: 'GET', path: new URL(url).pathname }).reply(200,
+        '<!doctype html><html><head><title>Fetched title</title><meta name="description" content="Fetched summary"></head><body></body></html>',
+        { headers: { 'content-type': 'text/html' } })
       const created = await api.inject({
         method: 'PUT',
         url: '/api/bookmarks?meta=true&episode=false&archive=false&exact_url=true',
