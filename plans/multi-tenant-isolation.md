@@ -6,6 +6,10 @@ Tracking issue: [hifiwi-fi/breadcrum.net#960](https://github.com/hifiwi-fi/bread
 
 1. [JWT token ownership (#965)](https://github.com/hifiwi-fi/breadcrum.net/pull/965) scopes token verification and last-seen updates to the owning user.
    The runtime integration test verifies that a token stops authenticating when its database row no longer belongs to that user.
+2. [Schema integrity (#966)](https://github.com/hifiwi-fi/breadcrum.net/pull/966) enforces same-tenant links with composite foreign keys and limits pruning to the deleted link's tag.
+   A trigger fills in omitted bookmark-tag owners so older API and worker binaries can keep writing during a rollout.
+   Validate historical links before dropping the old constraints; the migration rejects mismatches rather than silently repairing them.
+   The PostgreSQL 17 integration test covers upgrade, rollback, legacy writes, and cascades.
 
 ## Baseline
 
@@ -83,7 +87,8 @@ Each function returns only the minimum columns required to verify credentials, k
 
 ### Phase 1: Schema-Enforced Tenant Integrity and Index Isolation
 
-This phase carries minimal operational risk and works immediately under the existing single-role pool.
+This phase works under the existing single-role pool, but enforcing the new keys requires a validated backfill and a rollout lock budget.
+Coordinate migration numbering with other pending migrations before merging and rehearse the backfill on representative data before release.
 
 1. Add `UNIQUE (owner_id, id)` constraints on `bookmarks`, `tags`, and `podcast_feeds`.
 2. Add `owner_id` to `bookmarks_tags`, backfill it from `bookmarks.owner_id`, and set it `NOT NULL`.
