@@ -181,8 +181,8 @@ importers:
         specifier: ^3.0.2
         version: 3.0.2
       nodemailer:
-        specifier: ^10.4.0
-        version: 10.4.0
+        specifier: ^11.1.0
+        version: 11.1.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -3063,8 +3063,8 @@ packages:
   node-sqlite3-wasm@0.8.59:
     resolution: {integrity: sha512-BsVATSCxLzgpdj6Ey6bZ72MzhkXTCPmb9aVCqyptiwRojo/hzCCoXILoU0SiU7av+iiSyLCTLsCrV96yNUf2/w==}
 
-  nodemailer@10.4.0:
-    resolution: {integrity: sha512-fyy6r4Q5euRJ9Qr3Cts9K7SZrfe9zmz9oLOYiAR02MEJRDRci+99y0OoYBYBgpLffOqkkjXrB/d26VfiMje/kA==}
+  nodemailer@11.1.0:
+    resolution: {integrity: sha512-Bg69Z1Pb+k6fYoeoyJsNLmRWflW+sINpDq8+Ad5QDyEOT32qk/NpH6elDIqkrcEe7PHLrlRN+RJZp6z0nDFN0w==}
     engines: {node: '>=20.0.0'}
 
   non-error@0.1.0:
@@ -6678,7 +6678,7 @@ snapshots:
   node-sqlite3-wasm@0.8.59:
     optional: true
 
-  nodemailer@10.4.0: {}
+  nodemailer@11.1.0: {}
 
   non-error@0.1.0: {}
 
