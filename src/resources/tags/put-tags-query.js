@@ -16,7 +16,8 @@ import SQL from '@nearform/sql'
  * @param {PgClient?} [params.pg] - PostgreSQL connection or transaction client for executing the query.
  * @param {string} params.userId - UserID of the owner
  * @param {string} params.bookmarkId - The Bookmark ID to add tags to
- * @param {Array<string>} params.tags- List of tags to associate with the bookmark.
+ * @param {Array<string>} params.tags - List of tags to associate with the bookmark.
+ * @param {boolean} [params.preserveExistingCasing=false] - Reuse existing tags without updating their names.
  */
 export async function putTagsQuery ({
   fastify,
@@ -24,25 +25,33 @@ export async function putTagsQuery ({
   userId,
   bookmarkId,
   tags,
+  preserveExistingCasing = false,
 }) {
   pg = pg ?? /** @type {FastifyInstance & { pg: PgClient }} */ (fastify).pg
 
   if (!pg) throw new Error('A postgres client is required')
+  if (tags.length === 0) return
 
   const createTags = SQL`
     insert into tags (name, owner_id)
-    values
-    ${SQL.glue(
-      tags.map(tag => SQL`(${tag},${userId})`),
-      ' , '
-    )}
-    on conflict (name, owner_id)
-    do update
-    set name = EXCLUDED.name
-    returning id, name, created_at, updated_at;`
+    select distinct on (tag::citext) tag::citext, ${userId}::uuid
+    from unnest(${tags}::text[]) with ordinality as input(tag, position)
+    order by tag::citext, position
+    on conflict (name, owner_id) ${preserveExistingCasing ? SQL`do nothing` : SQL`do update set name = excluded.name`}
+    returning id;`
 
-  /** @type {QueryResult<{ id: string, name: string, created_at: Date, updated_at: Date }>} */
-  const tagsResults = await pg.query(createTags)
+  /** @type {QueryResult<{ id: string | null }>} */
+  const inserted = await pg.query(createTags)
+  // A fresh statement sees tags committed by concurrent inserts that won the conflict.
+  /** @type {QueryResult<{ id: string | null }>} */
+  const tagsResults = preserveExistingCasing
+    ? await pg.query(SQL`
+        select (select id from tags where owner_id = ${userId} and name = input.name for key share) as id
+        from (select distinct unnest(${tags}::text[])::citext as name) as input
+        order by input.name
+      `)
+    : inserted
+  if (tagsResults.rows.some(tag => tag.id === null)) throw new Error('A tag disappeared while applying bookmark tags')
 
   const applyTags = SQL`
     insert into bookmarks_tags (bookmark_id, tag_id)
@@ -50,7 +59,8 @@ export async function putTagsQuery ({
     ${SQL.glue(
       tagsResults.rows.map(tag => SQL`(${bookmarkId},${tag.id})`),
       ' , '
-    )};`
+    )}
+    on conflict (bookmark_id, tag_id) do nothing;`
 
   await pg.query(applyTags)
 

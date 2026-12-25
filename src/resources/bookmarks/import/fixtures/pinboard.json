@@ -1,0 +1,21 @@
+[
+  {
+    "href": "https://example.com/article?b=2&utm_source=export&a=1",
+    "description": "Bread & butter’s guide",
+    "extended": "Read the <intro> & notes.",
+    "time": "2026-01-01T00:00:00Z",
+    "shared": "no",
+    "toread": "yes",
+    "tags": "Rust rust via:popular 🍞"
+  },
+  {
+    "href": "https://example.org/",
+    "description": "",
+    "extended": "",
+    "time": "2026-01-01T00:00:01Z",
+    "shared": "yes",
+    "toread": "no",
+    "tags": "toread"
+  },
+  { "href": "https://example.net/", "description": "Undated" }
+]

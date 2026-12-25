@@ -1,10 +1,9 @@
-// @ts-nocheck
 import SQL from '@nearform/sql'
 import { putTagsQuery } from '#resources/tags/put-tags-query.js'
 
 /**
  * @import { FastifyInstance } from 'fastify'
- * @import { PoolClient } from 'pg'
+ * @import { PoolClient, QueryResult } from 'pg'
  * @import { TypeBookmarkRead } from './schemas/schema-bookmark-read.js'
  */
 
@@ -22,9 +21,11 @@ import { putTagsQuery } from '#resources/tags/put-tags-query.js'
  * @param {PoolClient} params.pg - PostgreSQL connection or transaction client for executing the query.
  * @param {string} params.url - URL of the bookmark to be created.
  * @param {string | undefined} [params.title] - Title of the bookmark, defaults to the URL if not provided.
- * @param {string | undefined} [params.note] - Optional note associated with the bookmark.
+ * @param {string | null | undefined} [params.note] - Optional note associated with the bookmark.
  * @param {boolean | undefined} [params.toread=false] - Flag indicating if the bookmark is marked to read later.
  * @param {boolean | undefined} [params.sensitive=false] - Flag indicating if the bookmark is marked as sensitive.
+ * @param {Date | undefined} [params.createdAt] - Original save time, if available.
+ * @param {boolean} [params.starred=false] - Whether the bookmark is starred.
  * @param {Array<string>} [params.archiveUrls=[]] - List of archived URLs, defaults to an empty array.
  * @param {string | undefined} [params.summary] - Optional summary of the bookmark.
  * @param {string} params.userId - UUID of the user creating the bookmark (must be provided).
@@ -42,7 +43,9 @@ export async function createBookmark ({
   note,
   toread,
   sensitive,
-  archiveUrls,
+  createdAt,
+  starred = false,
+  archiveUrls = [],
   summary,
   userId,
   originalUrl,
@@ -60,7 +63,9 @@ export async function createBookmark ({
       summary,
       owner_id,
       original_url,
-      done
+      done,
+      created_at,
+      starred
     )
     select
       ${url} as url,
@@ -72,18 +77,21 @@ export async function createBookmark ({
       ${summary ?? null} as summary,
       ${userId} as owner_id,
       ${originalUrl ?? null} as original_url,
-      ${meta === false} as done
+      ${meta === false} as done,
+      coalesce(${createdAt ?? null}::timestamptz, now()) as created_at,
+      ${starred} as starred
     returning
       id,
       url,
       title;
   `
 
+  /** @type {QueryResult<CreatedBookmark>} */
   const results = await pg.query(createBookmarkQuery)
-  /** @type {CreatedBookmark} */
   const bookmark = results.rows[0]
+  if (!bookmark) throw new Error('Bookmark insert returned no row')
 
-  if (tags?.length > 0) {
+  if (tags?.length) {
     await putTagsQuery({
       fastify,
       pg,

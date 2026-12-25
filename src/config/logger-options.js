@@ -22,6 +22,8 @@ const urlLogPaths = [
   'err.cause.message',
   'err.cause.stack',
   'ytDlpDescription',
+  // @fastify/multipart includes raw request headers in its parser trace.
+  'busboyOptions.headers',
 ]
 
 /**
