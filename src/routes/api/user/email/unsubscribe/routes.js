@@ -40,23 +40,9 @@ export default async function unsubscribeEmailRoute (fastify, _opts) {
       },
     },
     handler: async function unsubscribeEmailHandler (request, _reply) {
-      return fastify.pg.transact(async client => {
-        const { email } = request.query
-
-        const query = SQL`
-        update users
-        set newsletter_subscription = false
-        where email = ${email}
-        `
-
-        await client.query(query)
-
-        // TODO: log rows unsubscribing
-
-        return /** @type {const} */({
-          status: 'ok',
-        })
-      })
+      const { email } = request.query
+      await fastify.pg.query(SQL`select breadcrum_auth.unsubscribe(${email})`)
+      return /** @type {const} */ ({ status: 'ok' })
     },
   })
 }

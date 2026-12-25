@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import fp from 'fastify-plugin'
 import SQL from '@nearform/sql'
 import { apiKeyPrefix, hashToken, isApiKey } from '#lib/auth-tokens.js'
@@ -44,7 +45,7 @@ export default fp(async function (fastify, _) {
     const userAgent = request.headers['user-agent']
     const ip = request.ips?.at(-1) ?? request.ip
 
-    await fastify.pg.query(SQL`
+    await tenantDb(fastify.pg, token.owner_id).query(SQL`
       update auth_tokens
       set last_seen = now(), user_agent = ${userAgent || null}, ip = ${ip || null}::inet
       where jti = ${token.jti}
@@ -64,11 +65,7 @@ export default fp(async function (fastify, _) {
     trusted: async (request, decodedToken) => {
       /** @type {QueryResult<{jti: string, owner_id: string, needs_update: boolean}>} */
       const results = await fastify.pg.query(SQL`
-        select jti, owner_id, last_seen < now() - interval '24 hours' as needs_update
-        from auth_tokens
-        where jti = ${decodedToken['jti']}
-          and owner_id = ${decodedToken['id']}
-          and token_hash is null
+        select * from breadcrum_auth.jwt_token(${decodedToken['id']}, ${decodedToken['jti']})
       `)
       const token = results.rows[0]
       if (!token) return false
@@ -81,11 +78,7 @@ export default fp(async function (fastify, _) {
   async function findApiKey (token) {
     /** @type {QueryResult<{jti: string, owner_id: string, username: string, needs_update: boolean}>} */
     const results = await fastify.pg.query(SQL`
-      select t.jti, t.owner_id, u.username,
-        t.last_seen < now() - interval '24 hours' as needs_update
-      from auth_tokens t
-      join users u on u.id = t.owner_id
-      where t.token_hash = ${hashToken(token)} and t.source = 'api'
+      select * from breadcrum_auth.api_key(${hashToken(token)})
     `)
     return results.rows[0]
   }
@@ -146,8 +139,9 @@ export default fp(async function (fastify, _) {
         )
         returning jti;`
 
-      const results = await fastify.pg.query(query)
-      const jti = results.rows[0].jti
+      /** @type {QueryResult<{jti: string}>} */
+      const results = await tenantDb(fastify.pg, user.id).query(query)
+      const jti = results.rows[0]?.jti
       if (!jti) throw new Error('No jti returned when creating an auth token')
 
       /** @type {JwtUserWithTokenId} */

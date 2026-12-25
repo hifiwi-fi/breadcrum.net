@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { normalizeURL } from '#resources/bookmarks/normalize-url.js'
 import { isYouTubeUrl } from '@bret/is-youtube-url'
@@ -86,7 +87,9 @@ export async function putBookmark (fastify, _opts) {
     },
   },
   async function putBookmarkHandler (request, reply) {
-    return fastify.pg.transact(async client => {
+    /** @type {Array<() => Promise<unknown>>} */
+    const jobs = []
+    const response = await withTenant(fastify.pg, request.user.id, async client => {
       const userId = request.user.id
       const bookmarkId = request.params.id
       const bookmark = request.body
@@ -231,13 +234,12 @@ export async function putBookmark (fastify, _opts) {
         }
       }
 
-      await client.query('commit')
       fastify.otel.bookmarkEditCounter.add(1)
 
       // Look up the newly created bookmark instead of trying to re-assemble it here.
       const updatedBookmark = await getBookmark({
         fastify,
-        pg: fastify.pg,
+        pg: client,
         ownerId: userId,
         bookmarkId,
         sensitive: true,
@@ -259,7 +261,6 @@ export async function putBookmark (fastify, _opts) {
         const isYouTube = isYouTubeUrl(new URL(episodeURL))
         const retryOptions = isYouTube ? youtubeRetryOptions : undefined
 
-        await client.query('commit')
         fastify.otel.episodeCounter.add(1)
 
         const resolveEpisodeData = {
@@ -275,7 +276,7 @@ export async function putBookmark (fastify, _opts) {
           ? { data: resolveEpisodeData, options: retryOptions }
           : { data: resolveEpisodeData }
 
-        await fastify.pgboss.queues.resolveEpisodeQ.send(resolveEpisodePayload)
+        jobs.push(() => fastify.pgboss.queues.resolveEpisodeQ.send(resolveEpisodePayload))
       }
 
       if (bookmark.createArchive) {
@@ -291,17 +292,16 @@ export async function putBookmark (fastify, _opts) {
           extractionMethod: 'server',
         })
 
-        await client.query('commit')
         fastify.otel.archiveCounter.add(1)
 
-        await fastify.pgboss.queues.resolveArchiveQ.send({
+        jobs.push(() => fastify.pgboss.queues.resolveArchiveQ.send({
           data: {
             url: archiveURL,
             userId,
             archiveId,
             parentRequestId: request.id,
           }
-        })
+        }))
       }
 
       reply.status(200)
@@ -312,5 +312,7 @@ export async function putBookmark (fastify, _opts) {
         data: updatedBookmark,
       })
     })
+    for (const enqueue of jobs) await enqueue()
+    return response
   })
 }

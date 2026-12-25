@@ -4,6 +4,7 @@
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  * @import { SchemaBookmarkRead } from './schemas/schema-bookmark-read.js'
  */
+import { withTenant } from '#lib/tenant-db.js'
 import { oneLineTrim } from 'common-tags'
 import { getBookmark } from './get-bookmarks-query.js'
 import { createBookmark } from './put-bookmark-query.js'
@@ -111,7 +112,7 @@ export async function putBookmarks (fastify, _opts) {
       }),
     },
     async function createBookmarkHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
 
         const {

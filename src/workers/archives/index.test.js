@@ -12,9 +12,19 @@ import { makeArchivePgBossP } from './index.js'
 test('archive failures persist a public message and retain the original error for logs and retries', async t => {
   const error = t.mock.fn()
   const query = t.mock.fn(async (/** @type {SqlStatement} */ _query) => ({ rows: [{ id: 'archive' }] }))
+  const client = {
+    query: async (/** @type {string | SqlStatement} */ sql, /** @type {unknown[] | undefined} */ values) => {
+      if (typeof sql === 'string') {
+        assert.equal(sql, "select set_config('app.current_user_id', $1, true)")
+        assert.deepEqual(values, ['user'])
+        return { rows: [] }
+      }
+      return query(sql)
+    },
+  }
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({ info () {}, error }) },
-    pg: { query },
+    pg: { transact: (/** @type {(db: typeof client) => Promise<unknown>} */ run) => run(client) },
     otel: {
       archiveProcessingSeconds: { record () {} },
       archiveJobFailedCounter: { add () {} },

@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { getOrCreateDefaultFeed } from '#resources/feeds/default-feed-query.js'
 import { getEpisodes } from './episode-query-get.js'
 import { getFeedWithDefaults } from '../feeds/feed-defaults.js'
@@ -98,7 +99,7 @@ export async function getEpisodesRoute (fastify, _opts) {
       },
     },
     async function getEpisodesHandler (request, _reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
 
         const {

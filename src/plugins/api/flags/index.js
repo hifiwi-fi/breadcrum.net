@@ -1,3 +1,4 @@
+/** @import { QueryResult } from 'pg' */
 import fp from 'fastify-plugin'
 import SQL from '@nearform/sql'
 import { defaultFrontendFlags } from './frontend-flags.js'
@@ -40,6 +41,7 @@ export default fp(async function (fastify, _) {
 
       const client = pgClient ?? fastify.pg
 
+      /** @type {QueryResult<{name: string, value: boolean}>} */
       const flagsResults = await client.query(flagsQuery)
       /** @type {FlagSet} */
       const actualFlagSet = {}

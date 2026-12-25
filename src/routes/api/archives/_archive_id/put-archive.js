@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -35,7 +36,7 @@ export async function putArchiveRoute (fastify, _opts) {
   },
   async function putArchiveHandler (request, _reply) {
     // TODO: limit editing to a much smaller set. Finish implementing
-    return fastify.pg.transact(async client => {
+    return withTenant(fastify.pg, request.user.id, async client => {
       const ownerId = request.user.id
       const { archive_id: archiveId } = request.params
       const archive = request.body

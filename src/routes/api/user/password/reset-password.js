@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { generateOneTimeToken } from '#lib/auth-tokens.js'
 import SQL from '@nearform/sql'
 import { PASSWORD_RESET_EXP } from './password-reset-token.js'
@@ -44,48 +45,30 @@ export async function resetPasswordRoute (fastify, _opts) {
       },
     },
     async function resetPasswordHandler (request, reply) {
-      const tx = await fastify.pg.transact(async client => {
-        const { email } = request.body
+      const { email } = request.body
 
-        const resetPasswordUser = SQL`
-          select id, email, username
-          from users
-          where email = ${email}
-          fetch first row only;
-        `
+      const resetPasswordUser = SQL`select * from breadcrum_auth.reset_account(${email})`
 
-        const results = await client.query(resetPasswordUser)
-        const user = results.rows.pop()
+      const results = await fastify.pg.query(resetPasswordUser)
+      const user = results.rows.pop()
 
-        if (!user) {
-          return /** @type {const} */ ({
-            ok: false,
-            message: 'No user with that email address found',
-          })
-        }
+      if (!user) {
+        return reply.notFound('No user with that email address found')
+      }
 
-        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
-        const updates = [
-          SQL`password_reset_token = ${storedToken}`,
-          SQL`password_reset_token_exp = ${PASSWORD_RESET_EXP}`,
-        ]
+      const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
+      const updates = [
+        SQL`password_reset_token = ${storedToken}`,
+        SQL`password_reset_token_exp = ${PASSWORD_RESET_EXP}`,
+      ]
 
-        const updateQuery = SQL`
+      const updateQuery = SQL`
           update users
           set ${SQL.glue(updates, ' , ')}
           where id = ${user.id};
         `
 
-        await client.query(updateQuery)
-
-        return /** @type {const} */ ({ ok: true, user, rawToken })
-      })
-
-      if (!tx.ok) {
-        return reply.notFound(tx.message)
-      }
-
-      const { user, rawToken } = tx
+      await withTenant(fastify.pg, user.id, client => client.query(updateQuery))
       const emailSendJob = fastify.sendEmail({
         sensitive: true,
         toEmail: user.email,

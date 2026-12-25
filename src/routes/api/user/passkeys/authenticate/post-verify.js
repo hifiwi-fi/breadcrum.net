@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import { server } from '@passwordless-id/webauthn/dist/esm/index.js'
 import SQL from '@nearform/sql'
 import { verifyAndConsumeChallenge } from '../challenge-store.js'
@@ -140,19 +141,7 @@ export async function authenticationVerify (fastify, _opts) {
         : null
 
       // Look up credential by credential_id (without user_id filter for conditional mediation)
-      const credentialQuery = SQL`
-        select
-          id,
-          user_id,
-          credential_id,
-          public_key,
-          algorithm,
-          counter,
-          transports::text[]
-        from passkeys
-        where credential_id = ${credentialId}
-        limit 1
-      `
+      const credentialQuery = SQL`select * from breadcrum_auth.passkey(${credentialId})`
 
       /** @type {QueryResult<PasskeyRow>} */
       const credentialResult = await fastify.pg.query(credentialQuery)
@@ -229,7 +218,7 @@ export async function authenticationVerify (fastify, _opts) {
         where id = ${passkeyId}
       `
 
-      await fastify.pg.query(updateQuery)
+      await tenantDb(fastify.pg, userId).query(updateQuery)
 
       // Get user information
       const userQuery = SQL`
@@ -248,7 +237,7 @@ export async function authenticationVerify (fastify, _opts) {
       `
 
       /** @type {QueryResult<UserRow>} */
-      const userResult = await fastify.pg.query(userQuery)
+      const userResult = await tenantDb(fastify.pg, userId).query(userQuery)
 
       if (userResult.rowCount === 0) {
         return reply.unauthorized('User not found')

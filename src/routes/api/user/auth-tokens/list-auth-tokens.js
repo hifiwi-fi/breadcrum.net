@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { schemaAuthTokenRead } from './schemas/schema-auth-token-read.js'
 import { getAuthTokens } from './get-auth-tokens-query.js'
 
@@ -98,7 +99,7 @@ export async function listAuthTokens (fastify, _opts) {
       },
     },
     async function listAuthTokensHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
         const currentJti = request.user.jti
         const {

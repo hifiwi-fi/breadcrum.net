@@ -33,16 +33,7 @@ export default async function (fastify, _opts) {
     const { feed: feedId } = /** @type {{feed?: string}} */ (request.params)
     if (!feedId) throw new Error('Missing feedId')
 
-    const feedQuery = SQL`
-      select pf.id, u.username
-      from podcast_feeds pf
-      join users u
-      on u.id = pf.owner_id
-      where pf.owner_id = ${uuid}
-      and pf.id = ${feedId}
-      and pf.token = ${token}
-      fetch first 1 rows only
-    `
+    const feedQuery = SQL`select * from breadcrum_auth.feed_token(${uuid}, ${feedId}, ${token})`
 
     /** @type {QueryResult<{id: string, username: string}>} */
     const results = await fastify.pg.query(feedQuery)

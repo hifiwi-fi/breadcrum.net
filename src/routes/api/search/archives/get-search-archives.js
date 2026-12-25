@@ -1,3 +1,5 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 import { getSearchArchivesQuery } from './get-search-archives-query.js'
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
@@ -171,7 +173,8 @@ export async function getSearchArchives (fastify, _opts) {
         reverse,
       })
 
-      const results = await fastify.pg.query(archivesQuery)
+      /** @type {QueryResult<{id: string, rank: string}>} */
+      const results = await tenantDb(fastify.pg, request.user.id).query(archivesQuery)
 
       const top = !rank || (!rank && !id) || (reverse && results.rows.length <= perPage)
       const bottom = !reverse && results.rows.length <= perPage

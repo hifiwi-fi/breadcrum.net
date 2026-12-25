@@ -1,4 +1,6 @@
-import SQL from '@nearform/sql'
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
+/** @import { TypeFeedRead } from '../../schemas/schema-feed-read.js' */
 import { getFeedUrl } from '../../feed-urls.js'
 import { getFeedQuery } from '../feed-query.js'
 import { getFeedWithDefaults } from '../../feed-defaults.js'
@@ -30,19 +32,9 @@ export async function feedDetailsHandler ({
     perPage: 1,
   })
 
-  const userQuery = SQL`
-    select username
-    from users
-    where id = ${userId}
-    fetch first row only`
-
-  const [feedResults, userResults] = await Promise.all([
-    fastify.pg.query(feedQuery),
-    fastify.pg.query(userQuery),
-  ])
-
+  /** @type {QueryResult<Omit<TypeFeedRead, "created_at" | "updated_at"> & {created_at: Date, updated_at?: Date}>} */
+  const feedResults = await tenantDb(fastify.pg, userId).query(feedQuery)
   const feed = feedResults.rows.pop()
-  const { username: ownerName } = userResults.rows.pop()
 
   if (!feed) {
     return reply.notFound('feed not found')
@@ -53,9 +45,7 @@ export async function feedDetailsHandler ({
 
   return {
     data: {
-      // TODO: Fix any
-      // @ts-expect-error - ownerName is not in the expected type
-      ...getFeedWithDefaults({ feed, ownerName, transport, host }),
+      ...getFeedWithDefaults({ feed, transport, host }),
       feed_url: getFeedUrl({
         transport,
         host,
