@@ -5,6 +5,7 @@
  * @import { QueryResult } from 'pg'
  */
 
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -22,7 +23,7 @@ import SQL from '@nearform/sql'
  */
 export async function getUser (getUserParams) {
   const { fastify, pg, ...getUserQueryParams } = getUserParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? tenantDb(fastify.pg, getUserQueryParams.userId)
   const query = getUserQuery(getUserQueryParams)
 
   /** @type {QueryResult<TypeUserRead>} */
@@ -57,10 +58,8 @@ export function getUserQuery ({
       u.disabled,
       u.disabled_reason,
       u.service_notice_dismissed_hash,
-      coalesce(bh.disabled, false) as disabled_email
+      breadcrum_auth.email_disabled(u.email) as disabled_email
     from users u
-    left join email_blackhole bh
-    on u.email = bh.email
     where u.id = ${userId}`
 
   return query

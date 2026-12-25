@@ -1,3 +1,5 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 import { getSearchBookmarksQuery } from './get-search-bookmarks-query.js'
 
 /**
@@ -171,7 +173,8 @@ export async function getSearchBookmarks (fastify, _opts) {
         reverse,
       })
 
-      const results = await fastify.pg.query(bookmarksQuery)
+      /** @type {QueryResult<{id: string, rank: string}>} */
+      const results = await tenantDb(fastify.pg, request.user.id).query(bookmarksQuery)
 
       const top = !rank || (!rank && !id) || (reverse && results.rows.length <= perPage)
       const bottom = !reverse && results.rows.length <= perPage

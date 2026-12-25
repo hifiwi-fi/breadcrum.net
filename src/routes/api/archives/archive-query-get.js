@@ -1,3 +1,5 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 /**
  * @import { FastifyInstance } from 'fastify'
  * @import { TypeArchiveRead } from './schemas/schema-archive-read.js'
@@ -22,9 +24,10 @@ import SQL from '@nearform/sql'
  */
 export async function getArchives (getArchivesParams) {
   const { fastify, pg, ...getArchivesQueryParams } = getArchivesParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? tenantDb(fastify.pg, getArchivesQueryParams.ownerId)
   const query = getArchivesQuery(getArchivesQueryParams)
 
+  /** @type {QueryResult<TypeArchiveRead>} */
   const results = await client.query(query)
   return results.rows
 }
@@ -44,7 +47,7 @@ export async function getArchive (getArchivesParams) {
 /**
  * @typedef {Object} ArchiveQueryParams
  * @property {boolean | undefined} [fullArchives] - Whether to include full HTML content of the archive.
- * @property {string|number} ownerId - The owner ID to filter the archives and bookmarks.
+ * @property {string} ownerId - The owner ID to filter the archives and bookmarks.
  * @property {boolean | undefined} [sensitive] - Whether to include sensitive bookmarks.
  * @property {boolean | undefined} [toread] - Whether to include bookmarks marked "to read."
  * @property {boolean | undefined} [starred] - Whether to include starred bookmarks.

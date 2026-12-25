@@ -1,3 +1,4 @@
+/** @import { QueryResult } from 'pg' */
 import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyInstance, FastifyReply } from 'fastify'
@@ -25,10 +26,11 @@ export async function resendPendingEmailVerificationHandler ({
           fetch first row only for update;
         `
 
+  /** @type {QueryResult<{email_confirmed: boolean, pending_email_update: string | null}>} */
   const results = await client.query(verifyQuery)
   const user = results.rows.pop()
 
-  if (!user.pending_email_update) {
+  if (!user?.pending_email_update) {
     return reply.unprocessableEntity('No email updates pending')
   }
 
@@ -45,8 +47,10 @@ export async function resendPendingEmailVerificationHandler ({
           returning username, email, pending_email_update;
         `
 
+  /** @type {QueryResult<{email: string, username: string, pending_email_update: string}>} */
   const queryResults = await client.query(updateQuery)
   const updatedUser = queryResults.rows.pop()
+  if (!updatedUser) return reply.notFound('User not found')
 
   await client.query('commit')
   const emailSendJob = fastify.sendEmail({

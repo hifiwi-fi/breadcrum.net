@@ -95,13 +95,10 @@ export default fp(async function (fastify, _) {
       if (transport) {
       // If A transport is configured
         try {
-          const blackholeResults = await fastify.pg.query(SQL`
-            select email, bounce_count, disabled
-            from email_blackhole
-            where email = ${toEmail}
-            fetch first row only;
+          const { rows } = await fastify.pg.query(SQL`
+            select breadcrum_auth.email_disabled(${toEmail}) as disabled
           `)
-          if (blackholeResults.rows.length === 0 || blackholeResults.rows[0].disabled === false) {
+          if (!rows[0]?.disabled) {
             const results = await transport.sendMail({
               from: `"Breadcrum.net 🥖" <${fastify.config.APP_EMAIL}>`,
               to: toEmail,

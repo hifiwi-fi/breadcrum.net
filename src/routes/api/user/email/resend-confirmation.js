@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { resendAccountEmailVerificationHandler } from './resend-account-confirmation.js'
 import { resendPendingEmailVerificationHandler } from './resend-pending-confirmation.js'
 
@@ -45,7 +46,7 @@ export async function resendEmailVerificationRoute (fastify, _opts) {
       },
     },
     async function resendEmailVerificationHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
         const { update } = request.body
 

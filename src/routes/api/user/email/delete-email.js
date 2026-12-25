@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -18,7 +19,7 @@ export async function deleteEmailRoute (fastify, _opts) {
       },
     },
     async function deleteEmailHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
 
         const updates = [

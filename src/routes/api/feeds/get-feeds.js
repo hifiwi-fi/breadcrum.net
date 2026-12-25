@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { getOrCreateDefaultFeed } from '#resources/feeds/default-feed-query.js'
 import { feedProps, feedReadProps } from './schemas/feed-base.js'
 import { getFeedsQuery } from './feeds-query.js'
@@ -45,7 +46,7 @@ export async function getFeeds (fastify, _opts) {
       },
     },
     async function getFeedsHandler (request, _reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
 
         // Ensure default feed exists

@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
@@ -50,34 +51,22 @@ export async function postEmailRoute (fastify, _opts) {
       },
     },
     async function postEmailHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
         const { email } = request.body
 
-        const existingUserEmailQuery = SQL`
-          select id, email
-          from users
-          where email = ${email}
-          fetch first row only;
-        `
-
-        const results = await client.query(existingUserEmailQuery)
-        const hasExistingUserEmail = results.rows.length > 0
+        const { rows } = await client.query(SQL`select breadcrum_auth.email_exists(${email}) as taken`)
+        const hasExistingUserEmail = rows[0]?.['taken'] === true
 
         if (hasExistingUserEmail) {
           return reply.conflict('An account already exists with the requested email address')
         }
 
         // Check if the new email is blackholed
-        const blackholeCheckQuery = SQL`
-          select email, disabled
-          from email_blackhole
-          where email = ${email} and disabled = true
-          fetch first row only;
-        `
-
-        const blackholeResults = await client.query(blackholeCheckQuery)
-        const isBlackholed = blackholeResults.rows.length > 0
+        const { rows: disabledRows } = await client.query(SQL`
+          select breadcrum_auth.email_disabled(${email}) as disabled
+        `)
+        const isBlackholed = disabledRows[0]?.['disabled'] === true
 
         if (isBlackholed) {
           return reply.unprocessableEntity('This email address cannot be used due to previous delivery issues. Please try a different email address or contact support@breadcrum.net for assistance.')

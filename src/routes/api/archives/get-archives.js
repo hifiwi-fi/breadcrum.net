@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { getArchives } from './archive-query-get.js'
 import { addMillisecond } from '../bookmarks/addMillisecond.js'
 
@@ -94,7 +95,7 @@ export async function getArchivesRoute (fastify, _opts) {
       },
     },
     async function getArchivesHandler (request, _reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
 
         const {

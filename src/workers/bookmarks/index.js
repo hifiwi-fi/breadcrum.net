@@ -8,6 +8,7 @@
  * @import { CreatedEpisode } from '#resources/episodes/episode-query-create.js'
  */
 
+import { tenantDb, withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { createDocumentFromHtml } from '#resources/archives/create-document-from-html.js'
 import { isYouTubeUrl } from '@bret/is-youtube-url'
@@ -49,7 +50,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
       } = job.data
 
       const log = logger.child({ jobId: job.id, parentRequestId })
-      const pg = fastify.pg
+      const pg = tenantDb(fastify.pg, userId)
 
       const jobStartTime = performance.now()
       // Get full job metadata to access retry count
@@ -110,14 +111,14 @@ export function makeBookmarkPgBossP ({ fastify }) {
             log.info('YouTube URL failed after retries, scheduling delayed episode job')
 
             try {
-              const episodeEntity = await createEpisode({
-                client: pg,
+              const episodeEntity = await withTenant(fastify.pg, userId, client => createEpisode({
+                client,
                 userId,
                 bookmarkId,
                 type: 'redirect',
                 medium: 'video',
                 url,
-              })
+              }))
 
               const delayDate = new Date(Date.now() + 10000) // 10 seconds from now
               await fastify.pgboss.queues.resolveEpisodeQ.send({
@@ -238,14 +239,14 @@ export function makeBookmarkPgBossP ({ fastify }) {
         /** @type {CreatedEpisode | undefined} */
         let episodeEntity
         try {
-          episodeEntity = await createEpisode({
-            client: pg,
+          episodeEntity = await withTenant(fastify.pg, userId, client => createEpisode({
+            client,
             userId,
             bookmarkId,
             type: 'redirect',
             medium: 'video',
             url,
-          })
+          }))
 
           if (upcomingData.isUpcoming) {
             fastify.otel.episodeUpcomingCounter.add(1)

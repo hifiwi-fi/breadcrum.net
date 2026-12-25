@@ -4,6 +4,7 @@
  * @import { ResolveArchiveData } from '#resources/archives/resolve-archive-queue.js'
  */
 
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { createDocumentFromHtml } from '#resources/archives/create-document-from-html.js'
 import { fetchHTML } from './fetch-html.js'
@@ -32,7 +33,7 @@ export function makeArchivePgBossP ({ fastify }) {
         parentRequestId,
       } = job.data
       const log = logger.child({ jobId: job.id, parentRequestId })
-      const pg = fastify.pg
+      const pg = tenantDb(fastify.pg, userId)
 
       const archiveResult = await pg.query(SQL`
         select id from archives where id = ${archiveId} and owner_id = ${userId}
