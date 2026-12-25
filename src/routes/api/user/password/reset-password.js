@@ -1,6 +1,6 @@
-/* eslint-disable camelcase */
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 import SQL from '@nearform/sql'
-import { PASSWORD_RESET_EXP, PASSWORD_RESET_TOKEN } from './password-reset-token.js'
+import { PASSWORD_RESET_EXP } from './password-reset-token.js'
 import { userEditableUserProps } from '../schemas/user-base.js'
 
 /**
@@ -48,7 +48,7 @@ export async function resetPasswordRoute (fastify, _opts) {
         const { email } = request.body
 
         const resetPasswordUser = SQL`
-          select id, email, username, email_confirmed, password_reset_token, password_reset_token_exp
+          select id, email, username
           from users
           where email = ${email}
           fetch first row only;
@@ -61,26 +61,27 @@ export async function resetPasswordRoute (fastify, _opts) {
           return reply.notFound('No user with that email address found')
         }
 
+        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
         const updates = [
-          SQL`password_reset_token = ${PASSWORD_RESET_TOKEN}`,
+          SQL`password_reset_token = ${storedToken}`,
           SQL`password_reset_token_exp = ${PASSWORD_RESET_EXP}`,
         ]
 
         const updateQuery = SQL`
           update users
           set ${SQL.glue(updates, ' , ')}
-          where id = ${user.id}
-          returning password_reset_token, password_reset_token_exp;
+          where id = ${user.id};
         `
 
-        const resetTokenResults = await client.query(updateQuery)
-        const { password_reset_token } = resetTokenResults.rows.pop()
+        await client.query(updateQuery)
 
+        await client.query('commit')
         const emailSendJob = fastify.sendEmail({
+          sensitive: true,
           toEmail: user.email,
           subject: 'Password reset request',
           text: passwordResetBody({
-            token: password_reset_token,
+            token: rawToken,
             userId: user.id,
             username: user.username,
             host: fastify.config.HOST,
@@ -89,7 +90,6 @@ export async function resetPasswordRoute (fastify, _opts) {
           }),
         })
 
-        await client.query('commit')
         reply.code(202)
         reply.send({
           status: 'ok',

@@ -58,11 +58,16 @@ export const authTokenProps = /** @type {const} @satisfies {JSONSchema} */ ({
     jti: {
       type: 'string',
       format: 'uuid',
-      description: 'The unique identifier of the JWT auth token',
+      description: 'The unique identifier of the auth token',
     },
     source: {
       type: 'string',
       enum: authTokenSourceValues
+    },
+    token_prefix: {
+      type: 'string',
+      nullable: true,
+      description: 'Display prefix of an opaque API key',
     },
     created_at: {
       type: 'string',

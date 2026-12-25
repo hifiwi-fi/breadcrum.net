@@ -1,3 +1,4 @@
+import { verifyOneTimeToken } from '#lib/auth-tokens.js'
 import SQL from '@nearform/sql'
 import { getPasswordHashQuery } from './password-hash.js'
 import { userEditableUserProps } from '../schemas/user-base.js'
@@ -36,7 +37,7 @@ export async function postPasswordRoute (fastify, _opts) {
               format: 'uuid',
             },
           },
-          required: ['password', 'token'],
+          required: ['password', 'token', 'userId'],
         },
         response: {
           202: {
@@ -60,20 +61,17 @@ export async function postPasswordRoute (fastify, _opts) {
           select id, email, username, email_confirmed, password_reset_token, password_reset_token_exp
           from users
           where id = ${userId}
-          fetch first row only;
+          fetch first row only for update;
         `
 
         const results = await client.query(resetVerifyQuery)
         const user = results.rows.pop()
 
-        if (
-          user.password_reset_token !== token ||
-          user.password_reset_token === null
-        ) {
+        if (!user || !verifyOneTimeToken(token, user.password_reset_token)) {
           return reply.forbidden('Invalid password reset token')
         }
 
-        if (now > user.password_reset_token_exp) {
+        if (!user.password_reset_token_exp || now > user.password_reset_token_exp) {
           return reply.forbidden('Expired password reset token')
         }
 
@@ -91,6 +89,7 @@ export async function postPasswordRoute (fastify, _opts) {
 
         await client.query(updateQuery)
 
+        await client.query('commit')
         const emailSendJob = fastify.sendEmail({
           toEmail: user.email,
           subject: 'Your password has been updated',
@@ -102,7 +101,6 @@ export async function postPasswordRoute (fastify, _opts) {
           }),
         })
 
-        await client.query('commit')
         reply.code(202)
         reply.send({
           status: 'ok',

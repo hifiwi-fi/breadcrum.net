@@ -1,9 +1,10 @@
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  */
 
 import SQL from '@nearform/sql'
-import { EMAIL_CONFIRM_TOKEN_EXP, EMAIL_CONFIRM_TOKEN } from './email-confirm-tokens.js'
+import { EMAIL_CONFIRM_TOKEN_EXP } from './email-confirm-tokens.js'
 import { userEditableUserProps } from '../schemas/user-base.js'
 import { resolveEmail } from 'resolve-email'
 
@@ -98,9 +99,10 @@ export async function postEmailRoute (fastify, _opts) {
           }
         }
 
+        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
         const updates = [
           SQL`pending_email_update = ${email}`,
-          SQL`pending_email_update_token = ${EMAIL_CONFIRM_TOKEN}`,
+          SQL`pending_email_update_token = ${storedToken}`,
           SQL`pending_email_update_token_exp = ${EMAIL_CONFIRM_TOKEN_EXP}`,
         ]
 
@@ -108,7 +110,7 @@ export async function postEmailRoute (fastify, _opts) {
           update users
           set ${SQL.glue(updates, ' , ')}
           where id = ${userId}
-          returning username, email, pending_email_update, pending_email_update_token, pending_email_update_token_exp;
+          returning username, email, pending_email_update;
         `
 
         const queryResults = await client.query(updateQuery)
@@ -116,13 +118,14 @@ export async function postEmailRoute (fastify, _opts) {
         const updatedUser = queryResults.rows.pop()
 
         const verifyEmailSendJob = fastify.sendEmail({
+          sensitive: true,
           toEmail: updatedUser.pending_email_update,
           subject: 'Verify your updated email address',
           text: verifyEmailUpdateBody({
             username: updatedUser.username,
             host: fastify.config.HOST,
             transport: fastify.config.TRANSPORT,
-            token: updatedUser.pending_email_update_token,
+            token: rawToken,
             oldEmail: updatedUser.email,
             newEmail: updatedUser.pending_email_update,
           }),
@@ -138,7 +141,6 @@ export async function postEmailRoute (fastify, _opts) {
           }),
         })
 
-        await client.query('commit')
         reply.code(202)
         reply.send({
           status: 'ok',
