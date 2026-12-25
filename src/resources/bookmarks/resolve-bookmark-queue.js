@@ -17,7 +17,7 @@ import { defaultQueueOptions } from '../pgboss/default-job-options.js'
  */
 
 /**
- * Data required to initialize a bookmark.
+ * Data required to initialize a bookmark. Older jobs may not have initialMetadata.
  *
  * @typedef {{
  *   userId: string
@@ -27,6 +27,7 @@ import { defaultQueueOptions } from '../pgboss/default-job-options.js'
  *   resolveArchive: boolean
  *   resolveEpisode: boolean
  *   userProvidedMeta: UserProvidedMeta
+ *   initialMetadata?: { title: string, summary: string | null }
  *   parentRequestId?: string | undefined
  * }} ResolveBookmarkData
  */
@@ -39,7 +40,7 @@ export const resolveBookmarkJobName = 'resolve-bookmark'
  *
  * @typedef {{
  *   data: ResolveBookmarkData
- *   options?: SendOptions
+ *   options?: SendOptions | undefined
  * }} ResolveBookmarkRequest
  */
 

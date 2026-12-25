@@ -64,6 +64,7 @@ async function workerHarness (t, envData) {
         resolveBookmarkQ: { name: 'resolveBookmark', send: unexpectedSend, insert: unexpectedSend },
         cleanupAuthTokensQ: { name: 'cleanupAuthTokens' },
         cleanupStaleResolutionsQ: { name: 'cleanupStaleResolutions' },
+        cleanupSyncStateQ: { name: 'cleanup-sync-state' },
       },
     })
     const lifecycle = createQueueLifecycle(queueBoss, workers, 30000, processors)
@@ -79,11 +80,14 @@ test('workers activate only at ready with shared decorators and original schedul
   assert.equal(boss.work.mock.callCount(), 0)
   assert.equal(boss.schedule.mock.callCount(), 0)
   await app.ready()
-  assert.equal(boss.work.mock.callCount(), 8)
-  assert.deepEqual(boss.schedule.mock.calls.map(call => call.arguments[1]), ['0 3 * * *', '0 4 * * *'])
-  assert.deepEqual(Object.values(app.pgboss.workers).map(workers => workers.length), [2, 2, 2, 1, 1])
+  assert.equal(boss.work.mock.callCount(), 9)
+  assert.deepEqual(boss.schedule.mock.calls.map(call => call.arguments[1]), ['0 3 * * *', '0 4 * * *', '0 5 * * *'])
+  const syncSchedule = boss.schedule.mock.calls.find(call => call.arguments[0] === 'cleanup-sync-state')
+  assert.deepEqual(syncSchedule?.arguments, ['cleanup-sync-state', '0 5 * * *', undefined, { tz: 'UTC' }])
+  assert.equal(app.pgboss.workers['cleanup-sync-state']?.length, 1)
+  assert.deepEqual(Object.values(app.pgboss.workers).map(workers => workers.length), [2, 2, 2, 1, 1, 1])
   await app.close()
-  assert.equal(boss.offWork.mock.callCount(), 5)
+  assert.equal(boss.offWork.mock.callCount(), 6)
   assert.equal(boss.stop.mock.callCount(), 1)
 })
 
