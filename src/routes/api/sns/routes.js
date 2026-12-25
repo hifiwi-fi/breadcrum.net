@@ -35,7 +35,7 @@ export default async function snsRoutes (fastify, _opts) {
         values (${JSON.stringify(data)})
       `
 
-      await fastify.pg.query(insertQuery)
+      await (fastify.pg['maintenance'] ?? fastify.pg).query(insertQuery)
 
       fastify.log.info({ snsData: data })
 
@@ -65,7 +65,7 @@ export default async function snsRoutes (fastify, _opts) {
 
             if (data.Message?.bounce?.bounceType === 'Permanent') {
               fastify.log.warn({ bouncedRecipients: data.Message?.bounce?.bouncedRecipients }, 'Black-hole perminent bounce')
-              return fastify.pg.transact(async client => {
+              return (fastify.pg['maintenance'] ?? fastify.pg).transact(async client => {
                 const emailsToBlock = data.Message?.bounce?.bouncedRecipients.map((/** @type {{ emailAddress: string }} */ r) => r.emailAddress)
 
                 const blockEmailQuery = SQL`
@@ -84,7 +84,7 @@ export default async function snsRoutes (fastify, _opts) {
           case 'Complaint': {
             fastify.log.warn({ ...data.Message?.complaint }, 'Complaint')
             fastify.log.warn({ bouncedRecipients: data.Message?.complaint?.complainedRecipients }, 'Black-hole complaint')
-            return fastify.pg.transact(async client => {
+            return (fastify.pg['maintenance'] ?? fastify.pg).transact(async client => {
               const emailsToBlock = data.Message?.complaint?.complainedRecipients.map((/** @type {{ emailAddress: string }} */ r) => r.emailAddress)
 
               const blockEmailQuery = SQL`
