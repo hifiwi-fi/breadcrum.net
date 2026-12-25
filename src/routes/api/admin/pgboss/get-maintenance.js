@@ -57,7 +57,7 @@ export async function getMaintenance (fastify, _opts) {
         `
 
         /** @type {QueryResult<VersionRow>} */
-        const versionResult = await fastify.pg.query(versionQuery)
+        const versionResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(versionQuery)
         const versionData = versionResult.rows[0]
 
         // Get most recent supervision and maintenance times from queue table
@@ -69,7 +69,7 @@ export async function getMaintenance (fastify, _opts) {
         `
 
         /** @type {QueryResult<TimesRow>} */
-        const timesResult = await fastify.pg.query(timesQuery)
+        const timesResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(timesQuery)
         const lastSupervise = timesResult.rows[0]?.last_supervise || null
         const lastMaintenance = timesResult.rows[0]?.last_maintenance || null
 

@@ -102,7 +102,7 @@ export async function getQueueStates (fastify, _opts) {
         `
 
         /** @type {QueryResult<StateCountRow>} */
-        const result = await fastify.pg.query(stateCountsQuery)
+        const result = await (fastify.pg['maintenance'] ?? fastify.pg).query(stateCountsQuery)
 
         // Initialize the response structure
         /** @type {StateObject & { queues: Record<string, StateObject> }} */

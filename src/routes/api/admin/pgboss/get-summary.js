@@ -88,7 +88,7 @@ export async function getSummary (fastify, _opts) {
           FROM queue_totals, failed_count
         `
         /** @type {QueryResult<TotalsRow>} */
-        const countsResult = await fastify.pg.query(countsQuery)
+        const countsResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(countsQuery)
         const totals = countsResult.rows[0] || { total: 0, active: 0, pending: 0, failed: 0 }
 
         // Get per-queue summary from cached metrics
@@ -122,7 +122,7 @@ export async function getSummary (fastify, _opts) {
             q.name ASC
         `
         /** @type {QueryResult<QueueSummaryRow>} */
-        const queueSummaryResult = await fastify.pg.query(queueSummaryQuery)
+        const queueSummaryResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(queueSummaryQuery)
 
         // Get recent failures (last 10)
         const recentFailuresQuery = SQL`
@@ -139,7 +139,7 @@ export async function getSummary (fastify, _opts) {
           LIMIT 10
         `
         /** @type {QueryResult<RecentFailureRow>} */
-        const recentFailuresResult = await fastify.pg.query(recentFailuresQuery)
+        const recentFailuresResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(recentFailuresQuery)
 
         // Get maintenance status from queue table (v11 tracks per-queue)
         const maintenanceQuery = SQL`
@@ -148,7 +148,7 @@ export async function getSummary (fastify, _opts) {
           WHERE maintain_on IS NOT NULL
         `
         /** @type {QueryResult<MaintenanceRow>} */
-        const maintenanceResult = await fastify.pg.query(maintenanceQuery)
+        const maintenanceResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(maintenanceQuery)
         const lastMaintenance = maintenanceResult.rows[0]?.maintained_on || null
 
         // Check if maintenance is overdue (hasn't run in over 24 hours)
