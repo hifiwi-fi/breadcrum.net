@@ -1,8 +1,8 @@
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /* eslint-disable camelcase */
 import SQL from '@nearform/sql'
 import { verifyEmailBody } from '../user/email/resend-account-confirmation.js'
 import {
-  EMAIL_CONFIRM_TOKEN,
   EMAIL_CONFIRM_TOKEN_EXP,
 } from '../user/email/email-confirm-tokens.js'
 import { getPasswordHashQuery } from '../user/password/password-hash.js'
@@ -174,6 +174,7 @@ export default async function registerRoutes (fastify, _opts) {
           }
         }
 
+        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
         const query = SQL`
           insert into users (
               username,
@@ -188,7 +189,7 @@ export default async function registerRoutes (fastify, _opts) {
               ${username},
               ${email},
               ${getPasswordHashQuery(password)},
-              ${EMAIL_CONFIRM_TOKEN},
+              ${storedToken},
               ${EMAIL_CONFIRM_TOKEN_EXP},
               ${newsletter_subscription},
               ${ip || null}::inet,
@@ -199,7 +200,6 @@ export default async function registerRoutes (fastify, _opts) {
             email,
             username,
             email_confirmed,
-            email_verify_token,
             newsletter_subscription,
             admin,
             created_at,
@@ -207,7 +207,7 @@ export default async function registerRoutes (fastify, _opts) {
           `
 
         const results = await client.query(query)
-        const { email_verify_token, ...user } = results.rows[0]
+        const user = results.rows[0]
 
         await client.query('commit')
 
@@ -217,13 +217,14 @@ export default async function registerRoutes (fastify, _opts) {
         fastify.otel.userCreatedCounter.add(1)
 
         const emailSendJob = fastify.sendEmail({
+          sensitive: true,
           toEmail: email,
           subject: 'Verify your account email address',
           text: verifyEmailBody({
             username: user.username,
             host: fastify.config.HOST,
             transport: fastify.config.TRANSPORT,
-            token: email_verify_token,
+            token: rawToken,
           }),
         })
 

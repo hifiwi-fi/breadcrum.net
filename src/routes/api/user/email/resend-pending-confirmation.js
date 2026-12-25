@@ -1,10 +1,11 @@
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyInstance, FastifyReply } from 'fastify'
  * @import { PgClient } from '#resources/types/pg-client.js'
  */
 
 import SQL from '@nearform/sql'
-import { EMAIL_CONFIRM_TOKEN, EMAIL_CONFIRM_TOKEN_EXP } from './email-confirm-tokens.js'
+import { EMAIL_CONFIRM_TOKEN_EXP } from './email-confirm-tokens.js'
 import { verifyEmailSubject, verifyEmailUpdateBody } from './post-email.js'
 
 /**
@@ -18,10 +19,10 @@ export async function resendPendingEmailVerificationHandler ({
   userId, client, reply, fastify,
 }) {
   const verifyQuery = SQL`
-          select id, email, username, pending_email_update, pending_email_update_token, pending_email_update_token_exp
+          select id, email, username, pending_email_update
           from users
           where id = ${userId}
-          fetch first row only;
+          fetch first row only for update;
         `
 
   const results = await client.query(verifyQuery)
@@ -31,8 +32,9 @@ export async function resendPendingEmailVerificationHandler ({
     return reply.unprocessableEntity('No email updates pending')
   }
 
+  const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
   const updates = [
-    SQL`pending_email_update_token = ${EMAIL_CONFIRM_TOKEN}`,
+    SQL`pending_email_update_token = ${storedToken}`,
     SQL`pending_email_update_token_exp = ${EMAIL_CONFIRM_TOKEN_EXP}`,
   ]
 
@@ -40,26 +42,27 @@ export async function resendPendingEmailVerificationHandler ({
           update users
           set ${SQL.glue(updates, ' , ')}
           where id = ${userId}
-          returning username, email, pending_email_update, pending_email_update_token, pending_email_update_token_exp;
+          returning username, email, pending_email_update;
         `
 
   const queryResults = await client.query(updateQuery)
   const updatedUser = queryResults.rows.pop()
 
+  await client.query('commit')
   const emailSendJob = fastify.sendEmail({
+    sensitive: true,
     toEmail: updatedUser.pending_email_update,
     subject: verifyEmailSubject,
     text: verifyEmailUpdateBody({
       username: updatedUser.username,
       transport: fastify.config.TRANSPORT,
       host: fastify.config.HOST,
-      token: updatedUser.pending_email_update_token,
+      token: rawToken,
       oldEmail: updatedUser.email,
       newEmail: updatedUser.pending_email_update,
     }),
   })
 
-  await client.query('commit')
   reply.code(202)
   reply.send({
     status: 'ok',

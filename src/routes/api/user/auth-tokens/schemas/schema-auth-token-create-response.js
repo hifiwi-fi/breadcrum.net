@@ -16,7 +16,7 @@ export const schemaAuthTokenCreateResponse = /** @type {const} @satisfies {JSONS
   properties: {
     token: {
       type: 'string',
-      description: 'The JWT token string',
+      description: 'The bearer credential, returned once at creation',
     },
     auth_token: schemaAuthTokenRead,
   },
