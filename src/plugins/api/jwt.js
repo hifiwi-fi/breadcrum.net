@@ -52,6 +52,7 @@ export default fp(async function (fastify, _) {
         (last_seen < NOW() - INTERVAL '24 hours') as needs_update
       FROM auth_tokens
       WHERE jti = ${decodedToken['jti']}
+        AND owner_id = ${decodedToken['id']}
       `
       /** @type {QueryResult<{
        * jti: string,
@@ -67,12 +68,9 @@ export default fp(async function (fastify, _) {
       if (results.rowCount === 1) {
         const token = results.rows[0]
 
-        // Fire and forget update if last_seen is older than 24 hours
         if (token && token.needs_update) {
           const userAgent = request.headers['user-agent']
           const ip = Array.isArray(request.ips) ? [...request.ips].pop() : request.ip
-
-          // Don't await this update - fire and forget
 
           const updateQuery = SQL`
               UPDATE auth_tokens
@@ -80,12 +78,12 @@ export default fp(async function (fastify, _) {
                 last_seen = NOW(),
                 user_agent = ${userAgent || null},
                 ip = ${ip || null}::inet
-              WHERE jti = ${decodedToken['jti']}
+              WHERE jti = ${token.jti}
+                AND owner_id = ${token.owner_id}
             `
 
-          // We don' await this promise so that we don't block requests
-          fastify.pg.query(updateQuery).catch(err => {
-            fastify.log.error({ err, jti: decodedToken['jti'] }, 'Failed to update auth token last_seen')
+          await fastify.pg.query(updateQuery).catch(err => {
+            request.log.error({ err, jti: token.jti }, 'Failed to update auth token last_seen')
           })
         }
 
