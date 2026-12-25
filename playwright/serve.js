@@ -65,6 +65,7 @@ try {
       PORT: port,
       DATABASE_URL: services.databaseUrl,
       WORKER_DATABASE_URL: services.workerDatabaseUrl,
+      MAINTENANCE_DATABASE_URL: services.maintenanceDatabaseUrl,
       PGBOSS_DATABASE_URL: services.pgbossDatabaseUrl,
       REDIS_CACHE_URL: services.redisUrl,
       COOKIE_SECRET: randomUUID(),

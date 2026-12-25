@@ -69,8 +69,8 @@ export function loadConfig (role, options = {}) {
     data,
   })
   if (config.ENV === 'production') {
-    /** @type {Array<'PGBOSS_DATABASE_URL' | 'DATABASE_URL' | 'WORKER_DATABASE_URL'>} */
-    const requiredUrls = ['PGBOSS_DATABASE_URL']
+    /** @type {Array<'PGBOSS_DATABASE_URL' | 'MAINTENANCE_DATABASE_URL' | 'DATABASE_URL' | 'WORKER_DATABASE_URL'>} */
+    const requiredUrls = ['PGBOSS_DATABASE_URL', 'MAINTENANCE_DATABASE_URL']
     if (role !== 'worker') requiredUrls.push('DATABASE_URL')
     if (role !== 'api') requiredUrls.push('WORKER_DATABASE_URL')
     for (const key of requiredUrls) {

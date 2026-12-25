@@ -18,6 +18,7 @@ test('email plugin refuses to start in production without SMTP transport', async
       COOKIE_SECRET: 'test-cookie',
       JWT_SECRET: 'test-jwt',
       DATABASE_URL: 'postgres://app@localhost/breadcrum',
+      MAINTENANCE_DATABASE_URL: 'postgres://maintenance@localhost/breadcrum',
       PGBOSS_DATABASE_URL: 'postgres://pgboss@localhost/breadcrum',
       EMAIL_SENDING: 'false',
     },

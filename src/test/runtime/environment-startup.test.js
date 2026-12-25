@@ -100,6 +100,7 @@ test('CLI preload reads root dotenv independent of cwd and process APP_ROLE wins
   const fromProcess = runStartup(directory, {
     APP_ROLE: 'worker',
     WORKER_DATABASE_URL: 'postgres://worker@localhost/breadcrum',
+    MAINTENANCE_DATABASE_URL: 'postgres://maintenance@localhost/breadcrum',
     PGBOSS_DATABASE_URL: 'postgres://pgboss@localhost/breadcrum',
   })
   assert.equal(fromProcess.error, undefined)

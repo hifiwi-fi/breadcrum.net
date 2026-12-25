@@ -33,14 +33,15 @@ Statements have a 60-second limit, lock waits have a 5-second limit per acquisit
 The database owner must run this migration.
 Record any existing database overrides before applying it so they can be restored if needed.
 
-API, worker, and pg-boss pools are registered by separate plugins so `APP_ROLE=api`, `APP_ROLE=worker`, and `APP_ROLE=all` always mirror production pool separation.
+API, worker, maintenance, and pg-boss pools are registered by separate plugins so `APP_ROLE=api`, `APP_ROLE=worker`, and `APP_ROLE=all` always mirror production pool separation.
 `src/plugins/api/pg.js` registers `fastify.pg` from `DATABASE_URL` when `APP_ROLE` is `api` or `all`.
 `src/plugins/worker/pg.js` registers `fastify.workerPg` from `WORKER_DATABASE_URL` when `APP_ROLE` is `worker` or `all`.
+`src/plugins/shared/pg-maintenance.js` registers `fastify.maintenancePg` from `MAINTENANCE_DATABASE_URL` for every role.
 `src/plugins/shared/pgboss.js` connects using `PGBOSS_DATABASE_URL` with no fallback to `DATABASE_URL`.
-In production (`ENV=production`), `DATABASE_URL`, `WORKER_DATABASE_URL`, and `PGBOSS_DATABASE_URL` must be explicitly configured for the active role.
+In production (`ENV=production`), `DATABASE_URL`, `WORKER_DATABASE_URL`, `MAINTENANCE_DATABASE_URL`, and `PGBOSS_DATABASE_URL` must be explicitly configured for the active role.
 
 For local development and CI, run `pnpm run provision-dev-db-roles` after `pnpm run migrate` as the database owner (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`).
-That script provisions `breadcrum_app_dev`, `breadcrum_worker_dev`, and `breadcrum_pgboss_dev` as non-superuser logins and applies the API role timeouts to `breadcrum_app_dev`.
+That script provisions `breadcrum_app_dev`, `breadcrum_worker_dev`, `breadcrum_maintenance_dev`, and `breadcrum_pgboss_dev` as non-superuser logins and applies the API role timeouts to `breadcrum_app_dev`.
 
 For a dedicated production API login, run `psql -v api_role=breadcrum_app -f src/scripts/configure-api-db-timeouts.sql` against the application database as a role authorized to configure that login.
 This gives API traffic a 10-second statement limit, a 2-second lock wait limit, and a 15-second idle transaction limit.

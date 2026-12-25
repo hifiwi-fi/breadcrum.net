@@ -45,6 +45,7 @@ test('unified role application integration', { timeout: 120000 }, async t => {
   const common = /** @satisfies {Partial<RuntimeConfig>} */ ({
     DATABASE_URL: fixture.databaseUrl,
     WORKER_DATABASE_URL: fixture.workerDatabaseUrl,
+    MAINTENANCE_DATABASE_URL: fixture.maintenanceDatabaseUrl,
     PGBOSS_DATABASE_URL: fixture.pgbossDatabaseUrl,
     REDIS_CACHE_URL: fixture.redisUrl,
     METRICS: 0,
@@ -370,6 +371,7 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
   const common = /** @satisfies {Partial<RuntimeConfig>} */ ({
     DATABASE_URL: fixture.databaseUrl,
     WORKER_DATABASE_URL: fixture.workerDatabaseUrl,
+    MAINTENANCE_DATABASE_URL: fixture.maintenanceDatabaseUrl,
     PGBOSS_DATABASE_URL: fixture.pgbossDatabaseUrl,
     REDIS_CACHE_URL: fixture.redisUrl,
     COOKIE_SECRET: 'runtime-entrypoint-cookie-secret',
@@ -591,6 +593,7 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
           ENV: 'development',
           DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
           WORKER_DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
+          MAINTENANCE_DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
           PGBOSS_DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
           REDIS_CACHE_URL: `redis://127.0.0.1:${address.port}/0`,
         },

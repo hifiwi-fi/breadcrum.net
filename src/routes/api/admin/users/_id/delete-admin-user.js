@@ -42,7 +42,7 @@ export async function deleteAdminUser (fastify, _opts) {
         WHERE id = ${targetUserId};
       `
 
-      await fastify.pg.query(query)
+      await fastify.maintenancePg.query(query)
 
       return {
         status: 'ok',

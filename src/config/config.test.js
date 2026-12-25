@@ -67,8 +67,16 @@ test('runtime and explicit config reject all in production and require explicit 
       processEnv: { ...environment, APP_ROLE: role, COOKIE_SECRET: 'test-cookie', JWT_SECRET: 'test-jwt' },
     }), /PGBOSS_DATABASE_URL is required in production/)
     const roleUrls = role === 'api'
-      ? { DATABASE_URL: 'postgres://app@localhost/breadcrum', PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum' }
-      : { WORKER_DATABASE_URL: 'postgres://worker@localhost/breadcrum', PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum' }
+      ? {
+          DATABASE_URL: 'postgres://app@localhost/breadcrum',
+          MAINTENANCE_DATABASE_URL: 'postgres://maintenance@localhost/breadcrum',
+          PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum',
+        }
+      : {
+          WORKER_DATABASE_URL: 'postgres://worker@localhost/breadcrum',
+          MAINTENANCE_DATABASE_URL: 'postgres://maintenance@localhost/breadcrum',
+          PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum',
+        }
     const config = loadRuntimeConfig({
       dotEnvPath: false,
       processEnv: { ...environment, APP_ROLE: role, COOKIE_SECRET: 'test-cookie', JWT_SECRET: 'test-jwt', ...roleUrls },
@@ -81,6 +89,17 @@ test('runtime and explicit config reject all in production and require explicit 
         APP_ROLE: role,
         COOKIE_SECRET: 'test-cookie',
         JWT_SECRET: 'test-jwt',
+        PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum',
+      },
+    }), /MAINTENANCE_DATABASE_URL is required in production/)
+    assert.throws(() => loadRuntimeConfig({
+      dotEnvPath: false,
+      processEnv: {
+        ...environment,
+        APP_ROLE: role,
+        COOKIE_SECRET: 'test-cookie',
+        JWT_SECRET: 'test-jwt',
+        MAINTENANCE_DATABASE_URL: 'postgres://maintenance@localhost/breadcrum',
         PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum',
       },
     }), role === 'api' ? /DATABASE_URL is required in production/ : /WORKER_DATABASE_URL is required in production/)

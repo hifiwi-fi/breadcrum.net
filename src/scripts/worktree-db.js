@@ -142,6 +142,7 @@ async function main () {
     [marker]: name,
     DATABASE_URL: roleUrls.databaseUrl,
     WORKER_DATABASE_URL: roleUrls.workerDatabaseUrl,
+    MAINTENANCE_DATABASE_URL: roleUrls.maintenanceDatabaseUrl,
     PGBOSS_DATABASE_URL: roleUrls.pgbossDatabaseUrl,
     PGHOST: host,
     PGPORT: String(port),

@@ -83,7 +83,7 @@ export async function getQueues (fastify, _opts) {
         `
 
         /** @type {QueryResult<QueueRow>} */
-        const result = await fastify.pg.query(query)
+        const result = await fastify.maintenancePg.query(query)
 
         /** @type {ReturnBody} */
         const returnBody = {

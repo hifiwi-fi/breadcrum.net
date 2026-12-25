@@ -41,6 +41,7 @@ test('runtime roles only register their own PostgreSQL pool decorator', async t 
   const env = /** @type {const} */ ({
     DATABASE_URL: fixture.databaseUrl,
     WORKER_DATABASE_URL: fixture.workerDatabaseUrl,
+    MAINTENANCE_DATABASE_URL: fixture.maintenanceDatabaseUrl,
     PGBOSS_DATABASE_URL: fixture.pgbossDatabaseUrl,
     REDIS_CACHE_URL: fixture.redisUrl,
     COOKIE_SECRET: 'pg-role-cookie-secret',
@@ -52,6 +53,7 @@ test('runtime roles only register their own PostgreSQL pool decorator', async t 
   try {
     assert.equal(apiApp.hasDecorator('pg'), true)
     assert.equal(apiApp.hasDecorator('workerPg'), false)
+    assert.equal(apiApp.hasDecorator('maintenancePg'), true)
   } finally {
     await apiApp.close()
   }
@@ -60,6 +62,7 @@ test('runtime roles only register their own PostgreSQL pool decorator', async t 
   try {
     assert.equal(workerApp.hasDecorator('pg'), false)
     assert.equal(workerApp.hasDecorator('workerPg'), true)
+    assert.equal(workerApp.hasDecorator('maintenancePg'), true)
   } finally {
     await workerApp.close()
   }
@@ -68,7 +71,10 @@ test('runtime roles only register their own PostgreSQL pool decorator', async t 
   try {
     assert.equal(allApp.hasDecorator('pg'), true)
     assert.equal(allApp.hasDecorator('workerPg'), true)
+    assert.equal(allApp.hasDecorator('maintenancePg'), true)
     assert.notEqual(allApp.pg.pool, allApp.workerPg.pool)
+    assert.notEqual(allApp.pg.pool, allApp.maintenancePg.pool)
+    assert.notEqual(allApp.workerPg.pool, allApp.maintenancePg.pool)
   } finally {
     await allApp.close()
   }

@@ -20,7 +20,7 @@ export function makeAuthTokenCleanupP ({ fastify }) {
         jobId: job.id,
       })
 
-      const pg = fastify.workerPg
+      const pg = fastify.maintenancePg
 
       const jobStartTime = performance.now()
 

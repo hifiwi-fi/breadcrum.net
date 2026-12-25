@@ -9,6 +9,7 @@ env:
   FORCE_COLOR: 1
   DATABASE_URL: postgres://breadcrum_app_dev:breadcrum_dev@localhost:5432/breadcrum
   WORKER_DATABASE_URL: postgres://breadcrum_worker_dev:breadcrum_dev@localhost:5432/breadcrum
+  MAINTENANCE_DATABASE_URL: postgres://breadcrum_maintenance_dev:breadcrum_dev@localhost:5432/breadcrum
   PGBOSS_DATABASE_URL: postgres://breadcrum_pgboss_dev:breadcrum_dev@localhost:5432/breadcrum
   PGDATABASE: breadcrum
   PGHOST: localhost

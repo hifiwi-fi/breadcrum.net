@@ -42,7 +42,7 @@ export async function putAdminUser (fastify, _opts) {
     },
     // PUT user with administrative fields
     async function putAdminUserHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return fastify.maintenancePg.transact(async client => {
         // const userId = request.user.id
         const targetUserId = request.params.id
         const targetUserUpdates = request.body
@@ -114,9 +114,7 @@ export async function putAdminUser (fastify, _opts) {
           }
         }
 
-        await client.query('commit')
-
-        const updatedUser = await getAdminUser({ fastify, userId: targetUserId })
+        const updatedUser = await getAdminUser({ fastify, pg: client, userId: targetUserId })
         if (!updatedUser) return reply.notFound(`target user ${targetUserId} not found`)
 
         return reply.code(202).send(updatedUser)

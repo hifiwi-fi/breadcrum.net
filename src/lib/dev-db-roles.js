@@ -7,6 +7,7 @@ export const DEV_DB_PASSWORD = 'breadcrum_dev'
 export const DEV_DB_ROLES = /** @type {const} */ ({
   app: 'breadcrum_app_dev',
   worker: 'breadcrum_worker_dev',
+  maintenance: 'breadcrum_maintenance_dev',
   pgboss: 'breadcrum_pgboss_dev',
 })
 
@@ -27,6 +28,7 @@ export function devRoleUrls (baseUrl) {
     ownerDatabaseUrl: base.toString(),
     databaseUrl: forRole(DEV_DB_ROLES.app),
     workerDatabaseUrl: forRole(DEV_DB_ROLES.worker),
+    maintenanceDatabaseUrl: forRole(DEV_DB_ROLES.maintenance),
     pgbossDatabaseUrl: forRole(DEV_DB_ROLES.pgboss),
   }
 }
@@ -72,16 +74,17 @@ export async function provisionDevDatabaseRoles (client, { databaseName }) {
   const dbIdent = escapeIdentifier(databaseName)
   const appIdent = escapeIdentifier(DEV_DB_ROLES.app)
   const workerIdent = escapeIdentifier(DEV_DB_ROLES.worker)
+  const maintenanceIdent = escapeIdentifier(DEV_DB_ROLES.maintenance)
   const pgbossIdent = escapeIdentifier(DEV_DB_ROLES.pgboss)
 
-  await client.query(`grant connect on database ${dbIdent} to ${appIdent}, ${workerIdent}, ${pgbossIdent}`)
+  await client.query(`grant connect on database ${dbIdent} to ${appIdent}, ${workerIdent}, ${maintenanceIdent}, ${pgbossIdent}`)
   // pg-boss runs `create schema if not exists pgboss` on startup, which requires database CREATE privilege.
   await client.query(`grant create on database ${dbIdent} to ${pgbossIdent}`)
-  await client.query(`grant usage on schema public to ${appIdent}, ${workerIdent}`)
-  await client.query(`grant select, insert, update, delete on all tables in schema public to ${appIdent}, ${workerIdent}`)
-  await client.query(`grant usage, select on all sequences in schema public to ${appIdent}, ${workerIdent}`)
-  await client.query(`alter default privileges in schema public grant select, insert, update, delete on tables to ${appIdent}, ${workerIdent}`)
-  await client.query(`alter default privileges in schema public grant usage, select on sequences to ${appIdent}, ${workerIdent}`)
+  await client.query(`grant usage on schema public to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`grant select, insert, update, delete on all tables in schema public to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`grant usage, select on all sequences in schema public to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`alter default privileges in schema public grant select, insert, update, delete on tables to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`alter default privileges in schema public grant usage, select on sequences to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
 
   const pgbossSchema = await client.query("select 1 from pg_namespace where nspname = 'pgboss_v11'")
   if (pgbossSchema.rowCount === 0) {
@@ -128,9 +131,9 @@ export async function provisionDevDatabaseRoles (client, { databaseName }) {
     `)
   }
 
-  await client.query(`grant usage on schema pgboss_v11 to ${appIdent}`)
-  await client.query(`grant select on all tables in schema pgboss_v11 to ${appIdent}`)
-  await client.query(`alter default privileges for role ${pgbossIdent} in schema pgboss_v11 grant select on tables to ${appIdent}`)
+  await client.query(`grant usage on schema pgboss_v11 to ${maintenanceIdent}`)
+  await client.query(`grant select on all tables in schema pgboss_v11 to ${maintenanceIdent}`)
+  await client.query(`alter default privileges for role ${pgbossIdent} in schema pgboss_v11 grant select on tables to ${maintenanceIdent}`)
 
   for (const [setting, value] of /** @type {const} */ ([
     ['statement_timeout', '10s'],
