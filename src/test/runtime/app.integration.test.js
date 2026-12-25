@@ -21,6 +21,8 @@ import { PgBoss } from 'pg-boss'
 import { Client, MockAgent } from 'undici'
 import { createApp } from '#test/helper.js'
 import { loadConfig } from '#config/config.js'
+import { refreshGeoipQName } from '#resources/geoip/refresh-geoip-queue.js'
+import { manageGeoipSchedule } from '../../scripts/manage-geoip-schedule.js'
 import { integrationFixture } from '../integration-fixture.js'
 
 const execFileAsync = promisify(execFile)
@@ -71,6 +73,53 @@ test('unified role application integration', { timeout: 120000 }, async t => {
     assert.equal(app.hasReplyDecorator('sendFile'), false)
     assert.equal(Object.keys(app.pgboss.workers).length, 5)
     await app.close()
+    await fixture.assertDisconnected()
+  })
+
+  await t.test('overlapping GeoIP workers leave schedule changes to explicit operations', async t => {
+    const config = loadConfig('worker', {
+      ...isolated,
+      envData: {
+        ...common,
+        GEOIP_REFRESH_ENABLED: true,
+        // Keep the next occurrence outside the test window so no refresh runs.
+        GEOIP_REFRESH_CRON: `${(new Date().getUTCMinutes() + 30) % 60} * * * *`,
+        MAXMIND_ACCOUNT_ID: 'example-account',
+        MAXMIND_LICENSE_KEY: 'example-license',
+      },
+    })
+    const enabled = await createApp({ role: 'worker', config, serverOptions: { logger: false } })
+    t.after(() => enabled.close())
+    await enabled.ready()
+    const { boss } = enabled.pgboss
+    assert.equal(enabled.pgboss.workers[refreshGeoipQName]?.length, 1)
+    assert.equal((await boss.getQueue(refreshGeoipQName))?.policy, 'exclusive')
+    assert.equal(await boss.getSchedule(refreshGeoipQName), null)
+
+    await manageGeoipSchedule('enable', config)
+    const schedule = await boss.getSchedule(refreshGeoipQName)
+    assert.equal(schedule?.cron, config.GEOIP_REFRESH_CRON)
+    assert.equal(schedule?.timezone, 'UTC')
+
+    const disabledConfig = loadConfig('worker', { ...isolated, envData: common })
+    const invalidCronConfig = { ...config, GEOIP_REFRESH_CRON: 'not a cron' }
+    const disabled = await createApp({ role: 'worker', config: disabledConfig, serverOptions: { logger: false } })
+    t.after(() => disabled.close())
+    const invalidCron = await createApp({ role: 'worker', config: invalidCronConfig, serverOptions: { logger: false } })
+    t.after(() => invalidCron.close())
+    await Promise.all([disabled.ready(), invalidCron.ready()])
+    assert.equal(disabled.pgboss.workers[refreshGeoipQName], undefined)
+    assert.equal(invalidCron.pgboss.workers[refreshGeoipQName]?.length, 1)
+    assert.deepEqual(await boss.getSchedule(refreshGeoipQName), schedule)
+
+    await assert.rejects(manageGeoipSchedule('enable', disabledConfig), /GEOIP_REFRESH_ENABLED/)
+    await assert.rejects(manageGeoipSchedule('enable', invalidCronConfig))
+    assert.deepEqual(await boss.getSchedule(refreshGeoipQName), schedule)
+    await manageGeoipSchedule('disable', disabledConfig)
+    assert.equal(await boss.getSchedule(refreshGeoipQName), null)
+    assert.equal((await boss.getQueue(refreshGeoipQName))?.policy, 'exclusive')
+
+    await Promise.all([disabled.close(), invalidCron.close(), enabled.close()])
     await fixture.assertDisconnected()
   })
 
@@ -527,7 +576,19 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
     const address = /** @type {AddressInfo} */ (occupied.address())
     const config = loadConfig('api', {
       ...isolated,
-      envData: { ...common, ENV: 'production', PORT: address.port, METRICS: 1, METRICS_PORT: address.port },
+      envData: {
+        ...common,
+        ENV: 'production',
+        PORT: address.port,
+        METRICS: 1,
+        METRICS_PORT: address.port,
+        GEOIP_STORAGE_DRIVER: 'b2',
+        GEOIP_B2_BUCKET: 'not-used-by-inspection',
+        GEOIP_B2_REGION: 'us-west-002',
+        GEOIP_B2_ENDPOINT: `https://127.0.0.1:${address.port}`,
+        GEOIP_B2_READ_ACCESS_KEY_ID: 'inspection-example',
+        GEOIP_B2_READ_SECRET_ACCESS_KEY: 'inspection-example',
+      },
     })
     for (const { mode, patterns } of [
       { mode: 'routes', patterns: [/health \(GET, HEAD\)/, /bookmarks \(GET, HEAD, PUT\)/, /user \(GET, HEAD, PUT\)/] },
@@ -544,7 +605,7 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
       assert.doesNotMatch(stdout, /Server listening at|Scheduled auth token cleanup job|\bworkers\b/)
       assert.equal(stderr, '')
       assert.equal(occupied.listening, true)
-      assert.equal(connections, 0, 'Inspection must not contact either occupied listener port')
+      assert.equal(connections, 0, 'Inspection must not open listeners or contact the GeoIP endpoint')
       await fixture.assertDisconnected()
     }
   })

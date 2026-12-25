@@ -15,6 +15,7 @@ dependency-graph.html
 tsconfig.tsbuildinfo
 deploy
 data/geoip
+data/geoip-store/
 # Keep pre-consolidation local caches ignored until users relocate them.
 packages/web/data/geoip/
 .claude/

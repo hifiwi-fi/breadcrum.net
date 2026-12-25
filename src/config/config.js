@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import envSchema from 'env-schema'
-import { schemaForRole } from './env-schema.js'
+import { irrelevantGeoipEnvKeys, schemaForRole } from './env-schema.js'
 import { assertRole, parseRoleFromEnvironment } from './role.js'
 
 export const dotEnvPath = fileURLToPath(new URL('../../.env', import.meta.url))
@@ -62,6 +62,8 @@ export function loadConfig (role, options = {}) {
   assertRole(role)
   const data = { ...loadEnvironment(options), ...options.envData, APP_ROLE: role }
   parseRoleFromEnvironment(data)
+  // Shared deployments can expose both roles' settings in one environment.
+  for (const key of irrelevantGeoipEnvKeys(role)) delete (/** @type {Record<string, unknown>} */ (data))[key]
   /** @type {RuntimeConfig} */
   const config = envSchema({
     schema: schemaForRole(role),

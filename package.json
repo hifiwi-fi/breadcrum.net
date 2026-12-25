@@ -73,6 +73,8 @@
     "build:domstack": "dom build --src src/client --dest public",
     "migrate": "node --env-file-if-exists=.env node_modules/postgrator-cli/index.js",
     "generate-default-env": "node src/scripts/api/generate-default-env.js",
+    "refresh-geoip": "node src/scripts/refresh-geoip.js",
+    "manage-geoip-schedule": "node src/scripts/manage-geoip-schedule.js",
     "start": "pnpm run watch",
     "start-api": "APP_ROLE=api node --import ./src/otel.js node_modules/fastify-cli/cli.js start --config ./src/config/fastify-cli.js src/app.js",
     "start-worker": "APP_ROLE=worker node --import ./src/otel.js node_modules/fastify-cli/cli.js start --config ./src/config/fastify-cli.js src/app.js",
@@ -86,6 +88,7 @@
     "generate-dbml": "pnpm dlx pg-to-dbml --c postgres://postgres@localhost/breadcrum"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@breadcrum/extract-meta": "^2.0.1",
     "@bret/is-youtube-url": "^1.0.5",
     "@fastify/accepts": "^5.0.7",

@@ -25,7 +25,8 @@ export default async function App (fastify, opts) {
   const role = config.APP_ROLE
   assertRole(role)
   // CLI inspection omits exported options; consumer roles require configured startup.
-  if (!opts.config && role !== 'api') {
+  const inspection = !opts.config
+  if (inspection && role !== 'api') {
     throw new Error('Inspection requires APP_ROLE=api to avoid activating queue consumers')
   }
   const options = { ...opts, role, config }
@@ -59,7 +60,7 @@ export default async function App (fastify, opts) {
       dir: join(import.meta.dirname, 'plugins/api'),
       ignorePattern,
       dirNameRoutePrefix: false,
-      options,
+      options: { ...options, inspection },
     })
   }
 
