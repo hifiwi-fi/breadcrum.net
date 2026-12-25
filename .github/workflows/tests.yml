@@ -114,6 +114,11 @@ jobs:
           MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
           SKIP_GEOIP_TESTS: ${{ steps.update-geoip.outcome != 'success' && '1' || '0' }}
 
+      - name: Test worktree database lifecycle
+        run: node --test --test-reporter=dot src/scripts/worktree-db.integration.js
+        env:
+          WORKTREE_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
       - name: Upload Playwright failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7
