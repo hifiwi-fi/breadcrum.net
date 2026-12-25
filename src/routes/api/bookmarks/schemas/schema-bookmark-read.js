@@ -23,6 +23,7 @@ export const schemaBookmarkRead = /** @type {const} @satisfies {JSONSchema} */ (
   ],
   additionalProperties: false,
   properties: {
+    is_owner: { type: 'boolean' },
     ...bookmarkReadProps.properties,
     ...bookmarkProps.properties,
     tags: {

@@ -68,12 +68,16 @@ export const BookmarkView = ({
   return html`
     <div class="bc-bookmark-view">
       <div class="bc-bookmark-title-line">
+        ${b.is_owner !== false
+? html`
         <${ToRead} toread=${b.toread} onToggleRead=${onToggleToread} />
         ${'\n'}
         <${Star} starred=${b.starred} onToggleStar=${onToggleStarred} />
         ${'\n'}
         <${Sensitive} sensitive=${b.sensitive} onToggleSensitive=${onToggleSensitive} />
         ${'\n'}
+        `
+: null}
         <span>
           <a class="${cn({
             'bc-bookmark-title': true,
@@ -82,7 +86,7 @@ export const BookmarkView = ({
             href="${b.url}"
             target="_blank"
           >
-            ${b.title}
+            ${b.title ?? b.url}
           </a>
         </span>
       </div>
@@ -128,9 +132,7 @@ export const BookmarkView = ({
           </time>
         </a>
       </div>
-      <div>
-        <button onClick=${onEdit}>Edit</button>
-      </div>
+      ${b.is_owner !== false ? html`<div><button onClick=${onEdit}>Edit</button></div>` : null}
     </div>
     `
 }

@@ -1,0 +1,1 @@
+drop index concurrently archives_owner_id_id_key;

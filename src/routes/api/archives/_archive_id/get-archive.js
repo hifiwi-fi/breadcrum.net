@@ -1,3 +1,4 @@
+import { readSharedResources } from '#routes/api/shares/shared-resources.js'
 import { getArchive } from '../archive-query-get.js'
 
 /**
@@ -57,12 +58,24 @@ export async function getArchiveRoute (fastify, _opts) {
         fullArchives: true,
       })
 
-      if (!archive) {
-        return reply.notFound('archive_id not found')
-      }
+      if (archive) return { ...archive, is_owner: true }
 
+      reply.header('Cache-Control', 'private, no-store')
+      const { archives: [shared] } = await readSharedResources(fastify, ownerId, {
+        kind: 'archives', resourceId: archiveId, size: 1, content: true,
+      })
+      if (!shared) return reply.notFound('archive_id not found')
       return {
-        ...archive,
+        id: shared.id,
+        url: shared.url,
+        ...(shared.title === null ? {} : { title: shared.title, display_title: shared.title }),
+        created_at: shared.created_at,
+        updated_at: shared.updated_at ?? shared.created_at,
+        extraction_method: shared.extraction_method,
+        ready: shared.ready,
+        ...(shared.text_content === null ? {} : { text_content: shared.text_content }),
+        bookmark: {},
+        is_owner: false,
       }
     }
   )

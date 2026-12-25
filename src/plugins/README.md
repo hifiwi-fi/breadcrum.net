@@ -70,3 +70,14 @@ Keep its credentials separate from the API, worker, and queue credentials.
 
 Before cutting over, verify the startup and user journeys through the actual transaction pooler using each restricted login.
 Existing owner connections bypass RLS, so verify isolation using the restricted login after recycling the pooler's backend connections.
+
+## Bookmark and archive sharing
+
+After migration 053, run `src/scripts/provision-sharing-db-role.sql` as the database administrator.
+The read projections then run as a non-login role with access only to fields that recipients may see.
+Keep the projection role separate from application and worker login memberships.
+The API role reads owned rows directly and manages grants inside the owner's tenant context.
+A bookmark grant can explicitly include its saved archives, and a separate archive grant exposes only that archive.
+Shared archive views use extracted text to avoid rendering another account's stored markup.
+Recipients see read-only details and can browse grants from **Shared with me**.
+Owned lists and search continue to use owner filters.

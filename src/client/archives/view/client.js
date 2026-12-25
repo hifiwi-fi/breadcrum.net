@@ -11,6 +11,7 @@ import { useWindow } from '#hooks/useWindow.js'
 import { useLSP } from '#hooks/useLSP.js'
 import { useSearchParams } from '#hooks/useSearchParams.js'
 import { useTitle } from '#hooks/useTitle.js'
+import { ShareManager } from '#components/shares/share-manager.js'
 import { ArchiveList } from '#components/archive/archive-list.js'
 import { Search } from '#components/search/index.js'
 import { useResolvePolling } from '#hooks/useResolvePolling.js'
@@ -98,6 +99,7 @@ export const Page = () => {
       />
       ${archiveLoading && !archive ? html`<div>...</div>` : null}
       ${archiveError ? html`<div>${/** @type {Error} */(archiveError).message}</div>` : null}
+      ${archive?.is_owner && archive.id ? html`<${ShareManager} kind="archives" resourceId=${archive.id} />` : null}
       ${archive
 ? html`
         <${ArchiveList}

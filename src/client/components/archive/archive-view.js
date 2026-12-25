@@ -75,13 +75,16 @@ export const ArchiveView = ({
         ${fullView ? '🗄️ ' : ''}<a href="${ar.url}">${ar.site_name || ar.url.replace(/^https?:\/\//, '')}</a>${ar.byline ? ` · ${ar.byline}` : null}
       </div>
 
+      ${ar.bookmark.id
+? html`
       <div class="bc-archive-bookmark-title">
         🔖
         ${'\n'}
         <a class="bc-archive-bookmark-title-text" href="${`/bookmarks/view/?id=${ar.bookmark.id}`}">
           ${ar.bookmark.title}
         </a>
-      </div>
+      </div>`
+: null}
 
       ${
         ar?.excerpt

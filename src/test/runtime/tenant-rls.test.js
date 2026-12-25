@@ -19,6 +19,7 @@ test('restricted app login enforces tenant isolation and supports authentication
   url.password = suffix
   try {
     await owner.query(await readFile(new URL('../../scripts/provision-tenant-db-roles.sql', import.meta.url), 'utf8'))
+    await owner.query(await readFile(new URL('../../scripts/provision-sharing-db-role.sql', import.meta.url), 'utf8'))
     await owner.query(`create role "${login}" login password '${suffix}' in role breadcrum_app`)
 
     const app = await createApp({
@@ -111,6 +112,8 @@ test('restricted app login enforces tenant isolation and supports authentication
         headers: { authorization: `Basic ${feedAuth}` }
       })).statusCode, 200)
 
+      await t.test('shared projections permit reads without granting owner data or writes', () => verifySharing(app, owner, alice, bob))
+
       /** @param {string} username */
       async function register (username) {
         const response = await app.inject({
@@ -133,3 +136,101 @@ test('restricted app login enforces tenant isolation and supports authentication
     }
   }
 })
+
+/**
+ * @param {import('fastify').FastifyInstance} app
+ * @param {Client} owner
+ * @param {{id: string, token: string}} alice
+ * @param {{id: string, token: string}} bob
+ */
+async function verifySharing (app, owner, alice, bob) {
+  const bookmarkId = randomUUID()
+  const archiveId = randomUUID()
+  const tagId = randomUUID()
+  await owner.query(
+    "insert into bookmarks (id, owner_id, url, title, note, sensitive) values ($1, $2, 'https://example.test/share', 'Shared bookmark', 'private note', true)",
+    [bookmarkId, alice.id]
+  )
+  await owner.query(
+    "insert into archives (id, owner_id, bookmark_id, url, extraction_method, title, html_content, text_content) values ($1, $2, $3, 'https://example.test/archive', 'server', 'Saved archive', '<p>Archive markup</p>', 'Shared archive text')",
+    [archiveId, alice.id, bookmarkId]
+  )
+  await owner.query("insert into tags (id, owner_id, name) values ($1, $2, 'private tag')", [tagId, alice.id])
+  await owner.query('insert into bookmarks_tags (bookmark_id, tag_id) values ($1, $2)', [bookmarkId, tagId])
+
+  const aliceHeaders = { authorization: `Bearer ${alice.token}` }
+  const bobHeaders = { authorization: `Bearer ${bob.token}` }
+  const detail = `/api/bookmarks/${bookmarkId}`
+  const archive = `/api/archives/${archiveId}`
+  const bookmarkGrant = `/api/shares/bookmarks/${bookmarkId}`
+  const archiveGrant = `/api/shares/archives/${archiveId}`
+
+  assert.equal((await app.inject({ url: detail, headers: bobHeaders })).statusCode, 404)
+  assert.equal((await app.inject({
+    method: 'PUT', url: bookmarkGrant, headers: bobHeaders, payload: { recipient: 'alice' },
+  })).statusCode, 404)
+
+  const grant = await app.inject({
+    method: 'PUT', url: bookmarkGrant, headers: aliceHeaders, payload: { recipient: 'bob' },
+  })
+  assert.equal(grant.statusCode, 200, grant.payload)
+  const bookmarkGrantId = grant.json().id
+
+  const shared = await app.inject({ url: detail, headers: bobHeaders })
+  assert.equal(shared.statusCode, 200, shared.payload)
+  assert.equal(shared.json().is_owner, false)
+  assert.equal(shared.json().title, 'Shared bookmark')
+  assert.equal(shared.json().note, undefined)
+  assert.equal(shared.json().sensitive, false)
+  assert.deepEqual(shared.json().tags, [])
+  assert.deepEqual(shared.json().archives, [])
+  assert.deepEqual(shared.json().episodes, [])
+  assert.equal((await app.inject({ url: archive, headers: bobHeaders })).statusCode, 404)
+  assert.equal((await app.inject({ method: 'DELETE', url: detail, headers: bobHeaders })).statusCode, 202)
+  assert.equal((await app.inject({ url: detail, headers: bobHeaders })).statusCode, 200)
+  assert.equal((await app.inject({
+    method: 'DELETE', url: `${bookmarkGrant}/${bookmarkGrantId}`, headers: bobHeaders,
+  })).statusCode, 404)
+
+  const owned = await app.inject({ url: '/api/bookmarks?sensitive=true', headers: bobHeaders })
+  assert.equal(owned.statusCode, 200, owned.payload)
+  assert.doesNotMatch(owned.payload, new RegExp(bookmarkId))
+  const sharedList = await app.inject({ url: '/api/shares/bookmarks', headers: bobHeaders })
+  assert.equal(sharedList.statusCode, 200, sharedList.payload)
+  assert.deepEqual(sharedList.json().data.map((/** @type {{id: string}} */ item) => item.id), [bookmarkId])
+
+  const allowedArchive = await app.inject({
+    method: 'PUT', url: archiveGrant, headers: aliceHeaders, payload: { recipient: 'bob' },
+  })
+  assert.equal(allowedArchive.statusCode, 200, allowedArchive.payload)
+  const reader = await app.inject({ url: archive, headers: bobHeaders })
+  assert.equal(reader.statusCode, 200, reader.payload)
+  assert.equal(reader.json().text_content, 'Shared archive text')
+  assert.equal(reader.json().html_content, undefined)
+  assert.deepEqual(reader.json().bookmark, {})
+  assert.equal((await app.inject({
+    method: 'DELETE', url: `${archiveGrant}/${allowedArchive.json().id}`, headers: aliceHeaders,
+  })).statusCode, 204)
+  assert.equal((await app.inject({ url: archive, headers: bobHeaders })).statusCode, 404)
+
+  const updated = await app.inject({
+    method: 'PUT',
+    url: bookmarkGrant,
+    headers: aliceHeaders,
+    payload: { recipient: 'bob', include_archives: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  })
+  assert.equal(updated.statusCode, 200, updated.payload)
+  assert.equal(updated.json().id, bookmarkGrantId)
+  assert.equal((await app.inject({ url: archive, headers: bobHeaders })).statusCode, 200)
+  await owner.query("update bookmark_shares set expires_at = now() - interval '1 second' where id = $1", [bookmarkGrantId])
+  assert.equal((await app.inject({ url: detail, headers: bobHeaders })).statusCode, 404)
+  assert.equal((await app.inject({ url: archive, headers: bobHeaders })).statusCode, 404)
+  assert.equal((await app.inject({
+    method: 'DELETE', url: `${bookmarkGrant}/${bookmarkGrantId}`, headers: aliceHeaders,
+  })).statusCode, 204)
+
+  await withTenant(app.pg, bob.id, async db => {
+    assert.equal((await db.query('select id from bookmarks where id = $1', [bookmarkId])).rowCount, 0)
+    assert.equal((await db.query('select id from archives where id = $1', [archiveId])).rowCount, 0)
+  })
+}

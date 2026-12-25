@@ -1,3 +1,4 @@
+import { readSharedResources } from '#routes/api/shares/shared-resources.js'
 import { getBookmark } from '../get-bookmarks-query.js'
 
 /**
@@ -64,10 +65,27 @@ export async function getBookmarkRoute (fastify, _opts) {
         sensitive,
       })
 
-      if (!bookmark) {
-        return _reply.notFound('bookmark id not found')
-      }
+      if (bookmark) return { ...bookmark, is_owner: true }
 
-      return bookmark
+      _reply.header('Cache-Control', 'private, no-store')
+      const { bookmarks: [shared] } = await readSharedResources(fastify, ownerId, {
+        kind: 'bookmarks', resourceId: bookmarkId, size: 1,
+      })
+      if (!shared) return _reply.notFound('bookmark id not found')
+      return {
+        id: shared.id,
+        url: shared.url,
+        ...(shared.title === null ? {} : { title: shared.title }),
+        created_at: shared.created_at,
+        updated_at: shared.updated_at ?? shared.created_at,
+        starred: false,
+        toread: false,
+        sensitive: false,
+        archive_urls: [],
+        tags: [],
+        archives: [],
+        episodes: [],
+        is_owner: false,
+      }
     })
 }

@@ -41,6 +41,7 @@ export const Page = () => {
 
   return html`
     <div>
+      <p><a href="/shared/">Shared with me</a></p>
       <dl>
         <${DisabledField} user=${user} />
         <${UsernameField}

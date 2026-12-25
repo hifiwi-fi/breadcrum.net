@@ -11,6 +11,7 @@ import { useUser } from '#hooks/useUser.js'
 import { useWindow } from '#hooks/useWindow.js'
 import { useLSP } from '#hooks/useLSP.js'
 import { useSearchParams } from '#hooks/useSearchParams.js'
+import { ShareManager } from '#components/shares/share-manager.js'
 import { BookmarkList } from '#components/bookmark/bookmark-list.js'
 import { useTitle } from '#hooks/useTitle.js'
 import { Search } from '#components/search/index.js'
@@ -105,6 +106,7 @@ export const Page = () => {
       />
       ${bookmarkLoading && !bookmark ? html`<div>...</div>` : null}
       ${bookmarkError ? html`<div>${/** @type {Error} */(bookmarkError).message}</div>` : null}
+      ${bookmark?.is_owner && bookmark.id ? tc(ShareManager, { kind: 'bookmarks', resourceId: bookmark.id }) : null}
       ${bookmark
         ? tc(BookmarkList, {
             bookmark,

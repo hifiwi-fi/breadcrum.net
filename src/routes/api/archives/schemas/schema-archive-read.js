@@ -16,6 +16,7 @@ export const schemaArchiveRead = /** @type {const} @satisfies {JSONSchema} */ ({
   additionalProperties: false,
   required: ['created_at', 'updated_at', 'url', 'extraction_method', 'bookmark'],
   properties: {
+    is_owner: { type: 'boolean' },
     ...archiveReadProps.properties,
     ...archiveProps.properties,
     bookmark: schemaBookmarkJoin
