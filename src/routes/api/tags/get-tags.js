@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -59,7 +60,7 @@ export async function getTags (fastify, _opts) {
         order by tags.created_at desc;
       `
 
-      const results = await fastify.pg.query(query)
+      const results = await tenantDb(fastify.pg, request.user.id).query(query)
 
       return {
         data: results.rows,

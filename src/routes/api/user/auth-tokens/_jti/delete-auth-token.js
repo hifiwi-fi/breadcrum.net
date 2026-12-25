@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -52,7 +53,7 @@ export async function deleteAuthToken (fastify, _opts) {
           AND owner_id = ${userId}
       `
 
-      const result = await fastify.pg.query(query)
+      const result = await tenantDb(fastify.pg, request.user.id).query(query)
 
       if (result.rowCount === 0) {
         return reply.notFound('Auth token not found')

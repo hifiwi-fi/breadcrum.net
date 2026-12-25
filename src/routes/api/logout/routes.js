@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { apiKeyPrefix, hashToken, isApiKey } from '#lib/auth-tokens.js'
 
@@ -36,15 +37,17 @@ export default async function logoutRoute (fastify, _opts) {
         if (isApiKey(bearer)) {
           try {
             /** @type {QueryResult<{jti: string, owner_id: string}>} */
-            const results = await fastify.pg.query(SQL`
-              delete from auth_tokens
-              where token_hash = ${hashToken(bearer)} and source = 'api'
-              returning jti, owner_id;
+            const lookup = await fastify.pg.query(SQL`
+              select jti, owner_id from breadcrum_auth.api_key(${hashToken(bearer)})
             `)
-            const deleted = results.rows[0]
-            if (deleted) {
+            const token = lookup.rows[0]
+            if (token) {
+              await tenantDb(fastify.pg, token.owner_id).query(SQL`
+                delete from auth_tokens
+                where jti = ${token.jti} and owner_id = ${token.owner_id} and source = 'api';
+              `)
               loggedOut = true
-              request.log.info(`Deleted API key ${deleted.jti} for ${deleted.owner_id}`)
+              request.log.info(`Deleted API key ${token.jti} for ${token.owner_id}`)
             }
           } catch (err) {
             request.log.error(new Error('Error deleting API key from db', { cause: err }))
@@ -53,7 +56,8 @@ export default async function logoutRoute (fastify, _opts) {
       } else {
         let validJWT
         try {
-          validJWT = await request.jwtVerify()
+          await request.jwtVerify()
+          validJWT = request.user
         } catch (err) {
           request.log.warn({ err }, 'Invalid JWT received')
         }
@@ -63,13 +67,11 @@ export default async function logoutRoute (fastify, _opts) {
           try {
             const query = SQL`
             delete from auth_tokens
-            where jti = ${/* @ts-ignore */
-              validJWT?.jti} and owner_id = ${validJWT?.id};
+            where jti = ${validJWT.jti} and owner_id = ${validJWT.id};
             `
 
-            await fastify.pg.query(query)
-            // @ts-ignore
-            request.log.info(`Deleted ${validJWT?.jti} for ${validJWT?.username}`)
+            await tenantDb(fastify.pg, validJWT.id).query(query)
+            request.log.info(`Deleted ${validJWT.jti} for ${validJWT.username}`)
           } catch (err) {
             request.log.error(new Error('Error deleting JWT from db', { cause: err }))
           }

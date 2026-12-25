@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -30,7 +31,7 @@ export async function putEpisode (fastify, _opts) {
     },
   },
   async function putEpisodeHandler (request, _reply) {
-    return fastify.pg.transact(async client => {
+    return withTenant(fastify.pg, request.user.id, async client => {
       const ownerId = request.user.id
       const { episode_id: episodeId } = request.params
       const episode = request.body

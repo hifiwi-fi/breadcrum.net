@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import { getRss } from './get-rss.js'
 import { getFeedQuery } from './feed-query.js'
 import { getEpisodesQuery } from '../../episodes/episode-query-get.js'
@@ -84,11 +85,11 @@ export async function getFeed (fastify, _opts) {
 
       const feedQuery = getFeedQuery({ feedId, ownerId: userId })
 
-      /** @type {[QueryResult<EpisodeRow>, QueryResult<FeedRow>]} */
-      const [episodesResults, feedResults] = await Promise.all([
-        fastify.pg.query(episodesQuery),
-        fastify.pg.query(feedQuery),
-      ])
+      const db = tenantDb(fastify.pg, userId)
+      /** @type {QueryResult<EpisodeRow>} */
+      const episodesResults = await db.query(episodesQuery)
+      /** @type {QueryResult<FeedRow>} */
+      const feedResults = await db.query(feedQuery)
 
       const pf = feedResults.rows.pop()
       if (!pf) {

@@ -6,6 +6,7 @@
  * @import { AuthTokenQueryRead, AuthTokenQueryReadDbResult } from '../get-auth-tokens-query.js'
  */
 
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { parseUserAgent } from '../get-auth-tokens-query.js'
 
@@ -26,7 +27,7 @@ import { parseUserAgent } from '../get-auth-tokens-query.js'
  */
 export async function getSingleAuthToken (getSingleAuthTokenParams) {
   const { fastify, pg, ...getSingleAuthTokenQueryParams } = getSingleAuthTokenParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? tenantDb(fastify.pg, getSingleAuthTokenQueryParams.userId)
   const query = getSingleAuthTokenQuery(getSingleAuthTokenQueryParams)
 
   /** @type {QueryResult<AuthTokenQueryReadDbResult>} */

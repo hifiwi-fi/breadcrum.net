@@ -2,33 +2,33 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import SQL from '@nearform/sql'
 import { randomUUID } from 'node:crypto'
-import { build } from '../../test/helper.js'
+import { build, openOwnerClient } from '../../test/helper.js'
 import { cleanupStaleAuthTokens } from './cleanup-stale-tokens.js'
 
 /**
- * @import { FastifyInstance } from 'fastify'
  * @import { TestContext } from 'node:test'
+ * @import { Client } from 'pg'
  */
 
 /**
  * Helper to create a test user
- * @param {FastifyInstance} app
+ * @param {Client} owner
  * @param {TestContext} t
  * @returns {Promise<string>} userId
  */
-async function createTestUser (app, t) {
+async function createTestUser (owner, t) {
   const uniqueId = randomUUID().slice(0, 8)
   const query = SQL`
     INSERT INTO users (username, email, password)
     VALUES (${`test_cleanup_${uniqueId}`}, ${`cleanup_${uniqueId}@test.com`}, ${'hashedpassword'})
     RETURNING id
   `
-  const result = await app.pg.query(query)
+  const result = await owner.query(query)
   const userId = result.rows[0].id
 
   // Setup cleanup
   t.after(async () => {
-    await app.pg.query('DELETE FROM users WHERE id = $1', [userId])
+    await owner.query('DELETE FROM users WHERE id = $1', [userId])
   })
 
   return userId
@@ -36,12 +36,12 @@ async function createTestUser (app, t) {
 
 /**
  * Helper to create tokens with specific ages
- * @param {FastifyInstance} app
+ * @param {Client} owner
  * @param {string} userId
  * @param {Array<{daysAgo: number, protect?: boolean}>} specs
  * @returns {Promise<Array<{jti: string, last_seen: Date, protect: boolean}>>}
  */
-async function createTokensWithDates (app, userId, specs) {
+async function createTokensWithDates (owner, userId, specs) {
   const tokens = []
 
   for (const spec of specs) {
@@ -60,7 +60,7 @@ async function createTokensWithDates (app, userId, specs) {
       RETURNING jti, last_seen, protect
     `
 
-    const result = await app.pg.query(query)
+    const result = await owner.query(query)
     tokens.push(result.rows[0])
   }
 
@@ -69,54 +69,55 @@ async function createTokensWithDates (app, userId, specs) {
 
 /**
  * Helper to count tokens for a user
- * @param {FastifyInstance} app
+ * @param {Client} owner
  * @param {string} userId
  * @returns {Promise<number>}
  */
-async function countUserTokens (app, userId) {
+async function countUserTokens (owner, userId) {
   const query = SQL`
     SELECT COUNT(*)::int as count
     FROM auth_tokens
     WHERE owner_id = ${userId}
   `
-  const result = await app.pg.query(query)
+  const result = await owner.query(query)
   return result.rows[0].count
 }
 
 describe('cleanup stale auth tokens', () => {
   it('deletes tokens older than default retention period (365 days)', async (t) => {
     const app = await build(t)
+    const owner = await openOwnerClient(t)
 
     await t.test('deletes tokens older than default retention period (365 days)', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
       // Create tokens at various ages
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 400 }, // Should be deleted
         { daysAgo: 366 }, // Should be deleted
         { daysAgo: 100 }, // Should remain
         { daysAgo: 1 }    // Should remain
       ])
 
-      const initialCount = await countUserTokens(app, userId)
+      const initialCount = await countUserTokens(owner, userId)
       assert.strictEqual(initialCount, 4, 'Should start with 4 tokens')
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
       assert.strictEqual(result.deletedCount, 2, 'Should delete 2 old tokens')
 
-      const finalCount = await countUserTokens(app, userId)
+      const finalCount = await countUserTokens(owner, userId)
       assert.strictEqual(finalCount, 2, 'Should have 2 tokens remaining')
     })
 
     await t.test('does NOT delete protected tokens even if old', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
       // Create old tokens, some protected
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 400, protect: true },  // Protected, should NOT be deleted
         { daysAgo: 400, protect: false }, // Not protected, should be deleted
         { daysAgo: 366, protect: true },  // Protected, should NOT be deleted
@@ -124,28 +125,28 @@ describe('cleanup stale auth tokens', () => {
       ])
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
       assert.strictEqual(result.deletedCount, 2, 'Should only delete unprotected tokens')
 
-      const finalCount = await countUserTokens(app, userId)
+      const finalCount = await countUserTokens(owner, userId)
       assert.strictEqual(finalCount, 2, 'Should have 2 protected tokens remaining')
 
       // Verify the remaining tokens are all protected
       const checkQuery = SQL`
         SELECT protect FROM auth_tokens WHERE owner_id = ${userId}
       `
-      const checkResult = await app.pg.query(checkQuery)
+      const checkResult = await owner.query(checkQuery)
       assert.ok(checkResult.rows.every((/** @type {{ protect: boolean }} */ row) => row.protect === true), 'All remaining tokens should be protected')
     })
 
     await t.test('does NOT delete tokens newer than retention period', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
       // Create only recent tokens
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 1 },
         { daysAgo: 30 },
         { daysAgo: 180 },
@@ -153,25 +154,25 @@ describe('cleanup stale auth tokens', () => {
       ])
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
       assert.strictEqual(result.deletedCount, 0, 'Should not delete any recent tokens')
 
-      const finalCount = await countUserTokens(app, userId)
+      const finalCount = await countUserTokens(owner, userId)
       assert.strictEqual(finalCount, 4, 'All tokens should remain')
     })
 
     await t.test('handles boundary case - token exactly 365 days old', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 365 } // Exactly at boundary
       ])
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
@@ -180,16 +181,16 @@ describe('cleanup stale auth tokens', () => {
     })
 
     await t.test('handles empty result when no tokens to delete', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
       // Create only recent tokens
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 1 },
         { daysAgo: 10 }
       ])
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
@@ -198,12 +199,12 @@ describe('cleanup stale auth tokens', () => {
     })
 
     await t.test('handles no tokens at all', async (t) => {
-      await createTestUser(app, t)
+      await createTestUser(owner, t)
 
       // Don't create any tokens
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
@@ -211,9 +212,9 @@ describe('cleanup stale auth tokens', () => {
     })
 
     await t.test('works with custom retention period - 30 days', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 90 },  // Should be deleted
         { daysAgo: 31 },  // Should be deleted
         { daysAgo: 30 },  // Should be deleted (at boundary)
@@ -222,20 +223,20 @@ describe('cleanup stale auth tokens', () => {
       ])
 
       await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log,
         retentionDays: 30
       })
 
       // Check that only this user's recent tokens remain (global count not reliable in concurrent tests)
-      const finalCount = await countUserTokens(app, userId)
+      const finalCount = await countUserTokens(owner, userId)
       assert.strictEqual(finalCount, 2, 'Should have 2 tokens remaining for this user')
     })
 
     await t.test('works with custom retention period - 730 days (2 years)', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 800 },  // Should be deleted
         { daysAgo: 731 },  // Should be deleted
         { daysAgo: 729 },  // Should remain
@@ -243,7 +244,7 @@ describe('cleanup stale auth tokens', () => {
       ])
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log,
         retentionDays: 730
       })
@@ -256,7 +257,7 @@ describe('cleanup stale auth tokens', () => {
       await assert.rejects(
         async () => {
           await cleanupStaleAuthTokens({
-            pg: app.pg,
+            pg: app.maintenancePg,
             logger: app.log,
             retentionDays: -10
           })
@@ -272,7 +273,7 @@ describe('cleanup stale auth tokens', () => {
       await assert.rejects(
         async () => {
           await cleanupStaleAuthTokens({
-            pg: app.pg,
+            pg: app.maintenancePg,
             logger: app.log,
             retentionDays: 0
           })
@@ -288,7 +289,7 @@ describe('cleanup stale auth tokens', () => {
       await assert.rejects(
         async () => {
           await cleanupStaleAuthTokens({
-            pg: app.pg,
+            pg: app.maintenancePg,
             logger: app.log,
             retentionDays: 30.5
           })
@@ -302,9 +303,9 @@ describe('cleanup stale auth tokens', () => {
     })
 
     await t.test('actually deletes from database (verification test)', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
-      const tokens = await createTokensWithDates(app, userId, [
+      const tokens = await createTokensWithDates(owner, userId, [
         { daysAgo: 400 },
         { daysAgo: 366 }
       ])
@@ -313,7 +314,7 @@ describe('cleanup stale auth tokens', () => {
       assert.ok(jtiToDelete, 'Should have token to delete')
 
       await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
@@ -323,15 +324,15 @@ describe('cleanup stale auth tokens', () => {
         FROM auth_tokens
         WHERE jti = ${jtiToDelete}
       `
-      const checkResult = await app.pg.query(checkQuery)
+      const checkResult = await owner.query(checkQuery)
 
       assert.strictEqual(checkResult.rows[0].count, 0, 'Deleted token should not exist in database')
     })
 
     await t.test('handles mixed scenario - old, protected, and recent tokens', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 500, protect: false }, // Should delete
         { daysAgo: 400, protect: true },  // Should keep (protected)
         { daysAgo: 366, protect: false }, // Should delete
@@ -341,38 +342,38 @@ describe('cleanup stale auth tokens', () => {
         { daysAgo: 1, protect: false }    // Should keep (recent)
       ])
 
-      const initialCount = await countUserTokens(app, userId)
+      const initialCount = await countUserTokens(owner, userId)
       assert.strictEqual(initialCount, 7, 'Should start with 7 tokens')
 
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log
       })
 
       assert.strictEqual(result.deletedCount, 3, 'Should delete exactly 3 unprotected old tokens')
 
-      const finalCount = await countUserTokens(app, userId)
+      const finalCount = await countUserTokens(owner, userId)
       assert.strictEqual(finalCount, 4, 'Should have 4 tokens remaining')
     })
 
     await t.test('uses fallback for unsupported retention periods', async (t) => {
-      const userId = await createTestUser(app, t)
+      const userId = await createTestUser(owner, t)
 
-      await createTokensWithDates(app, userId, [
+      await createTokensWithDates(owner, userId, [
         { daysAgo: 400 }, // Should be deleted with 365 day fallback
         { daysAgo: 100 }  // Should remain
       ])
 
       // Pass an unsupported value (not in union type) - should fallback to 365
       const result = await cleanupStaleAuthTokens({
-        pg: app.pg,
+        pg: app.maintenancePg,
         logger: app.log,
         retentionDays: 500 // Not in union type, will fallback to 365
       })
 
       assert.strictEqual(result.deletedCount, 1, 'Should use 365 day fallback')
 
-      const finalCount = await countUserTokens(app, userId)
+      const finalCount = await countUserTokens(owner, userId)
       assert.strictEqual(finalCount, 1, 'Should have 1 token remaining')
     })
   })

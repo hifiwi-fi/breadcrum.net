@@ -45,7 +45,7 @@ await suite('create auth token', async () => {
       assert.equal(createRes.headers['cache-control'], 'no-store')
       assert.equal(authToken.token_prefix, createBody.token.slice(0, 12))
       assert.equal('token_hash' in authToken, false)
-      const { rows: [stored] } = await app.pg.query(
+      const { rows: [stored] } = await app.maintenancePg.query(
         'select token_hash from auth_tokens where jti = $1',
         [authToken.jti]
       )

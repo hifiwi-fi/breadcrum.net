@@ -1,5 +1,6 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
+import { tenantDb } from '#lib/tenant-db.js'
 import { build } from '#test/helper.js'
 import {
   createTestUser,
@@ -107,7 +108,7 @@ await suite('list auth tokens', async () => {
       const user = await createTestUser(app, t)
       if (!user) return // Registration disabled
 
-      await app.pg.query('UPDATE auth_tokens SET ip = $1 WHERE owner_id = $2', ['1.1.1.1', user.userId])
+      await tenantDb(app.pg, user.userId).query('UPDATE auth_tokens SET ip = $1 WHERE owner_id = $2', ['1.1.1.1', user.userId])
 
       const listRes = await app.inject({
         method: 'GET',

@@ -6,6 +6,7 @@
  * @import { AuthTokenSource } from './schemas/auth-token-base.js'
  */
 
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import Useragent from 'useragent'
 
@@ -36,7 +37,7 @@ import Useragent from 'useragent'
  */
 export async function getAuthTokens (getAuthTokensParams) {
   const { fastify, pg, ...getAuthTokensQueryParams } = getAuthTokensParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? tenantDb(fastify.pg, getAuthTokensQueryParams.userId)
   const query = getAuthTokensQuery(getAuthTokensQueryParams)
 
   /** @type {QueryResult<AuthTokenQueryReadDbResult>} */

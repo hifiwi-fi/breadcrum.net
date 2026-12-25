@@ -47,7 +47,7 @@ async function verifyAccountLinks (t, app) {
   const headers = { authorization: `Bearer ${user.token}` }
   const readTokens = async () => {
     /** @type {QueryResult<{email_verify_token: string | null, pending_email_update_token: string | null, password_reset_token: string | null}>} */
-    const result = await app.pg.query(`
+    const result = await app.maintenancePg.query(`
       select email_verify_token, pending_email_update_token, password_reset_token
       from users where id = $1
     `, [user.userId])

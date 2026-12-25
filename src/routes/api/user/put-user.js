@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { getPasswordHashQuery } from './password/password-hash.js'
 import { getUser } from './user-query.js'
@@ -39,23 +40,17 @@ export async function putUserRoute (fastify, _opts) {
       },
     },
     async function putUserHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
         const user = request.body
 
         const updates = []
 
         if ('username' in user) {
-          const usernameQuery = SQL`
-            select u.username
-            from users u
-            where u.username = ${user.username}
-            fetch first 1 row only;
-        `
-
-          const usernameResults = await client.query(usernameQuery)
-
-          if (usernameResults.rows.length > 0) {
+          const { rows } = await client.query(SQL`
+            select breadcrum_auth.username_exists(${user.username}) as taken
+          `)
+          if (rows[0]?.['taken'] === true) {
             return reply.conflict('Username is already taken.')
           }
           updates.push(SQL`username = ${user.username}`)

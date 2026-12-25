@@ -1,3 +1,4 @@
+/** @import { QueryResult } from 'pg' */
 import { verifyOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyReply } from 'fastify'
@@ -28,6 +29,7 @@ export async function verifyEmailConfirmHandler ({
     fetch first row only for update;
   `
 
+  /** @type {QueryResult<{email: string, email_confirmed: boolean, email_verify_token: string | null, email_verify_token_exp: Date | null}>} */
   const results = await client.query(verifyQuery)
   const user = results.rows.pop()
 

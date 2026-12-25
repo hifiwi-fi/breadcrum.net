@@ -1,6 +1,8 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 /**
  * @import { FastifyInstance } from 'fastify'
- * @import { PoolClient } from 'pg'
+ * @import { PgClient } from '#resources/types/pg-client.js'
  * @import { TypeEpisodeRead } from './schemas/schema-episode-read.js'
  */
 
@@ -9,7 +11,7 @@ import SQL from '@nearform/sql'
 /**
  * @typedef {EpisodeQueryOptions & {
  *   fastify: FastifyInstance,
- *   pg?: PoolClient | FastifyInstance['pg']
+ *   pg?: PgClient
  * }} GetEpisodesParams
  */
 
@@ -35,9 +37,10 @@ export async function getEpisode (getEpisodesParams) {
  */
 export async function getEpisodes (getEpisodesParams) {
   const { fastify, pg, ...getEpisodesQueryParams } = getEpisodesParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? tenantDb(fastify.pg, getEpisodesQueryParams.ownerId)
   const query = getEpisodesQuery(getEpisodesQueryParams)
 
+  /** @type {QueryResult<TypeEpisodeRead>} */
   const results = await client.query(query)
   /** @type {TypeEpisodeRead[]} */
   const episodes = results.rows

@@ -6,8 +6,10 @@
  */
 import Fastify from 'fastify'
 import fp from 'fastify-plugin'
+import { Client } from 'pg'
 import App from '../app.js'
-import { loadConfig } from '#config/config.js'
+import { loadConfig, loadEnvironment } from '#config/config.js'
+import { ownerDatabaseUrlFromEnv } from '#lib/dev-db-roles.js'
 import { assertRole } from '#config/role.js'
 import { createServerOptions } from '#config/fastify-options.js'
 import { createShutdown } from '#lib/shutdown.js'
@@ -64,4 +66,20 @@ export async function build (t, env = {}, serverOptions) {
   const app = await createApp({ ...config(env), serverOptions })
   t.after(() => app.close())
   return app
+}
+
+/**
+ * Connect a test-only owner/migrator client for setting up or asserting fixture rows
+ * that restricted RLS application roles are intentionally not allowed to mutate.
+ * @param {TestContext} t
+ */
+export async function openOwnerClient (t) {
+  const client = new Client({
+    connectionString: ownerDatabaseUrlFromEnv(loadEnvironment()).toString(),
+    ssl: false,
+    connectionTimeoutMillis: 5000,
+  })
+  await client.connect()
+  t.after(() => client.end())
+  return client
 }

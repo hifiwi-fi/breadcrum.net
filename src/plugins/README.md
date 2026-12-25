@@ -52,9 +52,37 @@ Set a finite `query_wait_timeout` in PgBouncer to cap time spent waiting for a s
 Run Fly release migrations through a direct PostgreSQL connection.
 Where a backfill or concurrent index build needs longer, use a bounded per-connection `PGOPTIONS` override, for example `PGOPTIONS='-c statement_timeout=900000 -c lock_timeout=15000'`.
 Choose a budget from the rehearsal for that release.
-If this stack ships first, renumber any pending migrations below 039 before releasing those branches.
+If this stack ships first, renumber any pending migrations below 040 before releasing those branches.
 
 ## Hashed API keys and one-time account tokens
 
 Migration 038 adds `token_hash` and `token_prefix` columns plus a partial unique index on `auth_tokens`, and hashes any remaining plaintext one-time account tokens in place inside the same transaction.
 New API keys are issued as opaque `bc_ak_` bearer tokens with only their SHA-256 digest stored, while existing API JWTs continue validating via `jti`.
+
+## Tenant pools and row-level security
+
+Apply migrations with the database and application table owner.
+Use a direct migrator login for the release command.
+During the rollout, keep the existing owner pool in service while deploying the transaction-scoped application code.
+After migration 039, run `src/scripts/provision-tenant-db-roles.sql` as the database administrator.
+Use separate login roles with membership in `breadcrum_app`, `breadcrum_worker`, and `breadcrum_maintenance` for `DATABASE_URL`, `WORKER_DATABASE_URL`, and `MAINTENANCE_DATABASE_URL`, respectively.
+`fastify.pg`, `fastify.workerPg`, and `fastify.maintenancePg` keep those pools separated in development, CI, and production.
+In local development and CI, `pnpm run provision-dev-db-roles` executes `src/scripts/provision-tenant-db-roles.sql`, assigns those groups to `breadcrum_app_dev`, `breadcrum_worker_dev`, and `breadcrum_maintenance_dev`, and revokes any leftover direct table grants so RLS applies everywhere.
+`MAINTENANCE_DATABASE_URL` is required in production and never falls back to `DATABASE_URL`.
+These logins must be neither database superusers nor owners of the application tables.
+Set the API timeouts on the API login with `src/scripts/configure-api-db-timeouts.sql`.
+
+Give pg-boss its own login in `PGBOSS_DATABASE_URL` and ownership of the dedicated `pgboss_v11` schema.
+Because pg-boss runs `create schema if not exists pgboss_v11` on startup, grant `create` on the database to the queue login.
+On an existing install, transfer that schema and its objects to the queue login before switching credentials.
+On a fresh install, create the schema with the queue login as owner before starting the app.
+Grant `alter default privileges for role <pgboss_login> in schema pgboss_v11 grant select on tables to breadcrum_maintenance`, or run the provisioning script again after pg-boss initializes, so the maintenance login can read queue diagnostics.
+
+Tenant SQL uses a transaction-local identity verified by the API or taken from a domain job.
+Credential lookups go through narrow functions in `breadcrum_auth` before identity is established.
+The API role can update a user's own account fields but has no direct read grant for password hashes or API key digests.
+The maintenance pool uses explicit cross-tenant policies on the application tables for admin routes, SNS, and cleanup jobs.
+Keep its credentials separate from the API, worker, and queue credentials.
+
+Before cutting over, verify the startup and user journeys through the actual transaction pooler using each restricted login.
+Existing owner connections bypass RLS, so verify isolation using the restricted login after recycling the pooler's backend connections.

@@ -1,9 +1,11 @@
+/** @import { QueryResult } from 'pg' */
 /**
  * @import { FastifyInstance } from 'fastify'
  * @import { TypeBookmarkRead } from './schemas/schema-bookmark-read.js'
  * @import { PgClient } from '#resources/types/pg-client.js'
  */
 
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -37,9 +39,10 @@ import SQL from '@nearform/sql'
  */
 export async function getBookmarks (getBookmarksParams) {
   const { fastify, pg, ...getBookmarksQueryParams } = getBookmarksParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? tenantDb(fastify.pg, getBookmarksQueryParams.ownerId)
   const query = getBookmarksQuery(getBookmarksQueryParams)
 
+  /** @type {QueryResult<TypeBookmarkRead>} */
   const results = await client.query(query)
   /** @type {TypeBookmarkRead[]} */
   const bookmarks = results.rows

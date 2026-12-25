@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import { server } from '@passwordless-id/webauthn/dist/esm/index.js'
 import SQL from '@nearform/sql'
 import { verifyAndConsumeChallenge } from '../challenge-store.js'
@@ -82,7 +83,7 @@ export async function registrationVerify (fastify, _opts) {
       `
 
       /** @type {QueryResult<{ count: string }>} */
-      const countResult = await fastify.pg.query(countQuery)
+      const countResult = await tenantDb(fastify.pg, userId).query(countQuery)
       const passkeyCount = parseInt(countResult.rows[0]?.count ?? '0', 10)
 
       const maxPasskeys = fastify.config.PASSKEY_MAX_PER_USER || 10
@@ -152,7 +153,7 @@ export async function registrationVerify (fastify, _opts) {
       `
 
       /** @type {QueryResult<TypePasskeyReadSerialize>} */
-      const result = await fastify.pg.query(insertQuery)
+      const result = await tenantDb(fastify.pg, userId).query(insertQuery)
 
       const passkey = result.rows[0]
       if (!passkey) {

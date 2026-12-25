@@ -28,9 +28,8 @@ export function getFeedsQuery ({
         left outer join users
         on users.default_podcast_feed_id = pf.id
         left outer join episodes ep
-        on (pf.id = ep.podcast_feed_id)
+        on pf.id = ep.podcast_feed_id and pf.owner_id = ep.owner_id
         where pf.owner_id = ${userId}
-        and ep.owner_id = ${userId}
         group by (
           pf.id,
           pf.created_at,

@@ -23,9 +23,20 @@ test('skips missing archives without skipping the rest of the batch', async () =
   const checked = []
   /** @type {string[]} */
   const logged = []
+  const client = {
+    query: async (/** @type {string | SqlStatement} */ sql, /** @type {unknown[] | undefined} */ values) => {
+      if (typeof sql === 'string') {
+        equal(sql, "select set_config('app.current_user_id', $1, true)")
+        deepEqual(values, ['user'])
+        return { rows: [] }
+      }
+      checked.push(sql)
+      return { rows: [] }
+    },
+  }
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({ info: (/** @type {object} */ _fields, /** @type {string} */ message) => logged.push(message) }) },
-    workerPg: { query: async (/** @type {SqlStatement} */ query) => { checked.push(query); return { rows: [] } } },
+    workerPg: { transact: (/** @type {(db: typeof client) => Promise<unknown>} */ run) => run(client) },
   }))
 
   await makeArchivePgBossP({ fastify })(jobs)
@@ -36,9 +47,15 @@ test('skips missing archives without skipping the rest of the batch', async () =
 
 test('propagates archive lookup errors', async () => {
   const error = new Error('database unavailable')
+  const client = {
+    query: async (/** @type {string | SqlStatement} */ sql) => {
+      if (typeof sql === 'string') return { rows: [] }
+      throw error
+    },
+  }
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({}) },
-    workerPg: { query: async () => { throw error } },
+    workerPg: { transact: (/** @type {(db: typeof client) => Promise<unknown>} */ run) => run(client) },
   }))
 
   await rejects(makeArchivePgBossP({ fastify })(jobs), error)
