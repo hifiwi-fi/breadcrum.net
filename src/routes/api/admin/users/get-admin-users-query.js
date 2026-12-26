@@ -45,7 +45,7 @@ export async function getAdminUser (getAdminUsersParams) {
  */
 export async function getAdminUsers (getAdminUsersParams) {
   const { fastify, pg, ...getAdminUsersQueryParams } = getAdminUsersParams
-  const client = pg ?? fastify.pg
+  const client = pg ?? fastify.pg['maintenance'] ?? fastify.pg
   const query = getAdminUsersQuery(getAdminUsersQueryParams)
 
   /** @type {QueryResult<AdminUsersQueryReadDbResult>} */

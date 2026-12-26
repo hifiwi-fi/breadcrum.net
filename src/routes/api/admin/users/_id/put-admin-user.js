@@ -42,7 +42,7 @@ export async function putAdminUser (fastify, _opts) {
     },
     // PUT user with administrative fields
     async function putAdminUserHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return (fastify.pg['maintenance'] ?? fastify.pg).transact(async client => {
         // const userId = request.user.id
         const targetUserId = request.params.id
         const targetUserUpdates = request.body

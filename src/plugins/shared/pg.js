@@ -19,16 +19,20 @@ export { pgEnvSchema } from './pg.env-schema.js'
  * @type {FastifyPluginAsync<AppOptions>}
  */
 const pgPlugin = async (fastify, { role }) => {
-  const { DATABASE_URL, WORKER_DATABASE_URL } = fastify.config
+  const { DATABASE_URL, WORKER_DATABASE_URL, MAINTENANCE_DATABASE_URL } = fastify.config
   const connectionString = role === 'worker' ? WORKER_DATABASE_URL ?? DATABASE_URL : DATABASE_URL
-  fastify.register(import('@fastify/postgres'), {
-    connectionString,
+  const postgres = import('@fastify/postgres')
+  const options = {
     connectionTimeoutMillis: fastify.config.PG_CONNECTION_TIMEOUT_MS,
     // pg default: false; detect stale app-to-PgBouncer sockets
     keepAlive: true,
     keepAliveInitialDelayMillis: fastify.config.PG_KEEP_ALIVE_INITIAL_DELAY_MS,
     pipeline: true,
-  })
+  }
+  fastify.register(postgres, { ...options, connectionString })
+  if (MAINTENANCE_DATABASE_URL) {
+    fastify.register(postgres, { ...options, name: 'maintenance', connectionString: MAINTENANCE_DATABASE_URL })
+  }
 }
 
 export default fp(pgPlugin, {

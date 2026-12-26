@@ -60,7 +60,7 @@ export async function getAdminUsersRoute (fastify, _opts) {
     // GET users with administrative fields
     async function getAdminUsersHandler (request, reply) {
       /** @typedef {ExtractKnownResponseType<typeof reply.code<200>>} ReturnBody */
-      return fastify.pg.transact(async client => {
+      return (fastify.pg['maintenance'] ?? fastify.pg).transact(async client => {
         const {
           before,
           after,

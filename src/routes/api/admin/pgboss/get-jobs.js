@@ -137,7 +137,7 @@ export async function getJobs (fastify, _opts) {
           ${whereClause}
         `
         /** @type {QueryResult<CountRow>} */
-        const countResult = await fastify.pg.query(countQuery)
+        const countResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(countQuery)
         const total = parseInt(countResult.rows[0]?.total || '0', 10)
 
         // Get jobs
@@ -164,7 +164,7 @@ export async function getJobs (fastify, _opts) {
         `
 
         /** @type {QueryResult<JobRow>} */
-        const jobsResult = await fastify.pg.query(jobsQuery)
+        const jobsResult = await (fastify.pg['maintenance'] ?? fastify.pg).query(jobsQuery)
 
         /** @type {ReturnBody} */
         const returnBody = {
