@@ -46,3 +46,27 @@ Run Fly release migrations through a direct PostgreSQL connection.
 Where a backfill or concurrent index build needs longer, use a bounded per-connection `PGOPTIONS` override, for example `PGOPTIONS='-c statement_timeout=900000 -c lock_timeout=15000'`.
 Choose a budget from the rehearsal for that release.
 If this stack ships first, renumber any pending migrations below 049 before releasing those branches.
+
+## Tenant pools and row-level security
+
+Apply migrations with the database and application table owner.
+Use a direct migrator login for the release command.
+During the rollout, keep the existing owner pool in service while deploying the transaction-scoped application code.
+After migration 051, run `src/scripts/provision-tenant-db-roles.sql` as the database administrator.
+Use separate login roles with membership in `breadcrum_app`, `breadcrum_worker`, and `breadcrum_maintenance` for `DATABASE_URL`, `WORKER_DATABASE_URL`, and `MAINTENANCE_DATABASE_URL`, respectively.
+These logins must be neither database superusers nor owners of the application tables.
+Set the API timeouts on the API login with `src/scripts/configure-api-db-timeouts.sql`.
+
+Give pg-boss its own login in `PGBOSS_DATABASE_URL` and ownership of the dedicated `pgboss` schema.
+On an existing install, transfer that schema and its objects to the queue login before switching credentials.
+On a fresh install, create the schema with the queue login as owner before starting the app.
+Run the provisioning script again after pg-boss initializes to grant the maintenance login read access to queue diagnostics.
+
+Tenant SQL uses a transaction-local identity verified by the API or taken from a domain job.
+Credential lookups go through narrow functions in `breadcrum_auth` before identity is established.
+The API role can update a user's own account fields but has no direct read grant for password hashes or API key digests.
+The maintenance pool uses explicit cross-tenant policies on the application tables for admin routes, SNS, and cleanup jobs.
+Keep its credentials separate from the API, worker, and queue credentials.
+
+Before cutting over, verify the startup and user journeys through the actual transaction pooler using each restricted login.
+Existing owner connections bypass RLS, so verify isolation using the restricted login after recycling the pooler's backend connections.

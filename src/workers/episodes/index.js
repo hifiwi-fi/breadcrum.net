@@ -3,6 +3,7 @@
  * @import { WorkHandler } from '#resources/pgboss/types.js'
  * @import { ResolveEpisodeData } from '#resources/episodes/resolve-episode-queue.js'
  */
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { getYTDLPDiscoveryMetadata } from '#resources/episodes/yt-dlp-api-client.js'
 import { youtubeRetryOptions } from '#resources/episodes/resolve-episode-queue.js'
@@ -37,7 +38,7 @@ export function makeEpisodePgBossP ({ fastify }) {
         parentRequestId,
       })
 
-      const pg = fastify.pg
+      const pg = tenantDb(fastify.pg, userId)
       const episodeResult = await pg.query(SQL`
         select id from episodes where id = ${episodeId} and owner_id = ${userId}
       `)

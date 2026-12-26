@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { schemaPasskeyRead } from '../schemas/schema-passkey-read.js'
 
@@ -77,7 +78,7 @@ export async function updatePasskey (fastify, _opts) {
       `
 
       /** @type {QueryResult<TypePasskeyReadSerialize>} */
-      const result = await fastify.pg.query(query)
+      const result = await tenantDb(fastify.pg, request.user.id).query(query)
 
       if (result.rowCount === 0) {
         return reply.notFound('Passkey not found')

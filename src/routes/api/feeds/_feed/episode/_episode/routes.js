@@ -1,3 +1,5 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { YTDLPAPIError } from '#resources/episodes/yt-dlp-api-client.js'
 /**
@@ -95,7 +97,8 @@ export default async function podcastFeedsRoutes (fastify, _opts) {
           fetch first 1 rows only;
         `
 
-      const results = await fastify.pg.query(episodeQuery)
+      /** @type {QueryResult<{id: string, type: string, medium: "audio" | "video", src_url: string}>} */
+      const results = await tenantDb(fastify.pg, userId).query(episodeQuery)
       const episode = results.rows.pop()
 
       if (!episode) {

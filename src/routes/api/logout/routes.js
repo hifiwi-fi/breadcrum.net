@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -29,7 +30,8 @@ export default async function logoutRoute (fastify, _opts) {
     async function (request, reply) {
       let validJWT
       try {
-        validJWT = await request.jwtVerify()
+        await request.jwtVerify()
+        validJWT = request.user
       } catch (err) {
         request.log.warn({ err }, 'Invalid JWT received')
       }
@@ -38,12 +40,10 @@ export default async function logoutRoute (fastify, _opts) {
         try {
           const query = SQL`
           delete from auth_tokens
-          where jti = ${/* @ts-ignore */
-            validJWT?.jti} and owner_id = ${validJWT?.id};
+          where jti = ${validJWT.jti} and owner_id = ${validJWT.id};
           `
 
-          await fastify.pg.query(query)
-          // @ts-ignore
+          await tenantDb(fastify.pg, validJWT.id).query(query)
           request.log.info(`Deleted ${validJWT?.jti} for ${validJWT?.username}`)
         } catch (err) {
           request.log.error(new Error('Error deleting JWT from db', { cause: err }))

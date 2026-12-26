@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { verifyEmailConfirmHandler } from './verify-email-confirm-handler.js'
 import { verifyEmailUpdateHandler } from './verify-email-update-handler.js'
 
@@ -55,7 +56,7 @@ export async function verifyEmailRoute (fastify, _opts) {
       },
     },
     async function verifyEmailHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const now = new Date()
         const userId = request.user.id
         const { token, update } = request.body

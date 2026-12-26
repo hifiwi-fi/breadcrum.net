@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { schemaAuthTokenRead } from '../schemas/schema-auth-token-read.js'
 import { schemaAuthTokenUpdate } from '../schemas/schema-auth-token-update.js'
@@ -55,7 +56,7 @@ export async function putAuthToken (fastify, _opts) {
           AND owner_id = ${userId}
       `
 
-      const checkResult = await fastify.pg.query(checkQuery)
+      const checkResult = await tenantDb(fastify.pg, request.user.id).query(checkQuery)
 
       if (checkResult.rowCount === 0) {
         return reply.notFound('Auth token not found')
@@ -78,7 +79,7 @@ export async function putAuthToken (fastify, _opts) {
           AND owner_id = ${userId}
       `
 
-      await fastify.pg.query(updateQuery)
+      await tenantDb(fastify.pg, request.user.id).query(updateQuery)
 
       // Return the updated token
       const updatedToken = await getSingleAuthToken({

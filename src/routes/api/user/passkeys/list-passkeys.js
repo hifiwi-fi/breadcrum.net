@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { schemaPasskeyRead } from './schemas/schema-passkey-read.js'
 
@@ -51,7 +52,7 @@ export async function listPasskeys (fastify, _opts) {
       `
 
       /** @type {QueryResult<TypePasskeyReadSerialize>} */
-      const result = await fastify.pg.query(query)
+      const result = await tenantDb(fastify.pg, request.user.id).query(query)
 
       return reply.code(200).send(result.rows)
     }

@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
@@ -50,19 +51,12 @@ export async function postEmailRoute (fastify, _opts) {
       },
     },
     async function postEmailHandler (request, reply) {
-      const tx = await fastify.pg.transact(async client => {
+      const tx = await withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
         const { email } = request.body
 
-        const existingUserEmailQuery = SQL`
-          select id, email
-          from users
-          where email = ${email}
-          fetch first row only;
-        `
-
-        const results = await client.query(existingUserEmailQuery)
-        const hasExistingUserEmail = results.rows.length > 0
+        const { rows } = await client.query(SQL`select breadcrum_auth.email_exists(${email}) as taken`)
+        const hasExistingUserEmail = rows[0]?.['taken'] === true
 
         if (hasExistingUserEmail) {
           return /** @type {const} */ ({
@@ -73,15 +67,10 @@ export async function postEmailRoute (fastify, _opts) {
         }
 
         // Check if the new email is blackholed
-        const blackholeCheckQuery = SQL`
-          select email, disabled
-          from email_blackhole
-          where email = ${email} and disabled = true
-          fetch first row only;
-        `
-
-        const blackholeResults = await client.query(blackholeCheckQuery)
-        const isBlackholed = blackholeResults.rows.length > 0
+        const { rows: disabledRows } = await client.query(SQL`
+          select breadcrum_auth.email_disabled(${email}) as disabled
+        `)
+        const isBlackholed = disabledRows[0]?.['disabled'] === true
 
         if (isBlackholed) {
           return /** @type {const} */ ({

@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { generateApiKey } from '#lib/auth-tokens.js'
 import { schemaAuthTokenCreate } from './schemas/schema-auth-token-create.js'
@@ -58,7 +59,7 @@ export async function createAuthToken (fastify, _opts) {
       const userAgent = request.headers['user-agent']
       const ip = request.ips?.at(-1) ?? request.ip
       /** @type {ExtractKnownResponseType<typeof reply.code<201>>['auth_token']} */
-      const authToken = await fastify.pg.transact(async pg => {
+      const authToken = await withTenant(fastify.pg, request.user.id, async pg => {
         /** @type {QueryResult<{jti: string}>} */
         const result = await pg.query(SQL`
           insert into auth_tokens (owner_id, user_agent, ip, note, protect, source, token_hash, token_prefix)

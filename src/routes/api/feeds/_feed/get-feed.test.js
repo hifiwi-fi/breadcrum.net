@@ -35,12 +35,15 @@ for (const rows of [[], episodes]) {
     })
     app.decorate('basicAuth', async () => {})
     app.decorate('notDisabled', async () => {})
-    app.decorate('pg', /** @type {typeof app.pg} */ (/** @type {unknown} */ ({
-      query: async (/** @type {{ text: string }} */ query) => ({
-        rows: query.text.includes('from episodes ep')
+    const client = {
+      query: async (/** @type {string | {text: string}} */ query) => ({
+        rows: (typeof query === 'string' ? query : query.text).includes('from episodes ep')
           ? rows
           : [{ id: feedId, owner_name: 'Reader &amp; Author', explicit: false, default_feed: true }],
       }),
+    }
+    app.decorate('pg', /** @type {typeof app.pg} */ (/** @type {unknown} */ ({
+      transact: (/** @type {(db: typeof client) => Promise<unknown>} */ run) => run(client),
     })))
     app.register(accepts)
     app.register(auth)

@@ -1,66 +1,31 @@
-/* eslint-disable camelcase */
-
-/**
- * @import { PgClient } from '../types/pg-client.js'
- */
-
+/** @import { PgClient } from '../types/pg-client.js' */
+/** @import { QueryResult } from 'pg' */
 import SQL from '@nearform/sql'
 
 /**
- * Retrieves or creates a default podcast feed for a given user.
- *
- * This function first attempts to retrieve the user's default podcast feed ID from the database.
- * If the user does not have a default podcast feed, the function creates a new podcast feed,
- * assigns it as the user's default, and returns the new feed's ID.
- *
- * The process of creating a new feed and updating the user's default feed ID is performed
- * within a database transaction to ensure data consistency.
- *
- * @param {Object} params - The function parameters.
- * @param {PgClient} params.client - The database client for executing queries, an instance of a pg connection from `fastify.pg` or `node-pg`.
- * @param {string} params.userId - The ID of the user for whom to retrieve or create the default podcast feed.
- * @returns {Promise<string>} The ID of the default podcast feed for the given user.
- * @throws {Error} Throws an error if the database transaction fails.
+ * Resolve the default feed within the caller's transaction. The account row
+ * lock serializes requests that try to create the initial feed concurrently.
+ * @param {{client: PgClient, userId: string}} params
+ * @returns {Promise<string>}
  */
-export async function getOrCreateDefaultFeed ({
-  client,
-  userId,
-}) {
-  const getDefaultFeed = SQL`
-    SELECT default_podcast_feed_id
-    FROM users
-    WHERE id = ${userId};
-  `
+export async function getOrCreateDefaultFeed ({ client, userId }) {
+  /** @type {QueryResult<{default_podcast_feed_id: string | null}>} */
+  const account = await client.query(SQL`
+    select default_podcast_feed_id from users where id = ${userId} for update
+  `)
+  const row = account.rows[0]
+  if (!row) throw new Error('Cannot resolve a default feed for a missing account')
+  if (row.default_podcast_feed_id) return row.default_podcast_feed_id
 
-  const defaultFeedResults = await client.query(getDefaultFeed)
-  let { default_podcast_feed_id } = defaultFeedResults.rows[0]
+  /** @type {QueryResult<{id: string}>} */
+  const created = await client.query(SQL`
+    insert into podcast_feeds (owner_id) values (${userId}) returning id
+  `)
+  const feed = created.rows[0]
+  if (!feed) throw new Error('Failed to create default podcast feed')
 
-  if (!default_podcast_feed_id) {
-    try {
-      await client.query(SQL`BEGIN`)
-      const createDefaultFeed = SQL`
-      INSERT INTO podcast_feeds (owner_id)
-      VALUES (${userId})
-      returning id;
-      `
-
-      const defaultFeedResults = await client.query(createDefaultFeed)
-
-      default_podcast_feed_id = defaultFeedResults.rows[0].id
-
-      const applyDefaultFeed = SQL`
-      update users
-      set default_podcast_feed_id = ${default_podcast_feed_id}
-      where id = ${userId};
-      `
-
-      await client.query(applyDefaultFeed)
-      await client.query(SQL`COMMIT`)
-    } catch (err) {
-      await client.query(SQL`ROLLBACK`)
-      throw err
-    }
-  }
-
-  return default_podcast_feed_id
+  await client.query(SQL`
+    update users set default_podcast_feed_id = ${feed.id} where id = ${userId}
+  `)
+  return feed.id
 }

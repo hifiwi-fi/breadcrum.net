@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -51,7 +52,7 @@ export async function deleteArchiveRoute (fastify, _opts) {
         and owner_id = ${ownerId}
     `
 
-    const result = await fastify.pg.query(query)
+    const result = await tenantDb(fastify.pg, request.user.id).query(query)
 
     if (result.rowCount === 0) {
       return reply.status(404).send(/** @type {const} */({

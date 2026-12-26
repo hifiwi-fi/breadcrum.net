@@ -1,3 +1,4 @@
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -29,22 +30,12 @@ export async function deleteFeed (fastify, _opts) {
       },
     },
     async function deleteFeedHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
         const { feed: feedId } = request.params
 
         const feedQuery = SQL`
-          select
-            pf.id,
-            pf.created_at,
-            pf.updated_at,
-            pf.title,
-            pf.description,
-            pf.image_url,
-            pf.explicit,
-            pf.token,
-            u.username as owner_name
-            (pf.id = u.default_podcast_feed_id) as default_feed,
+          select (pf.id = u.default_podcast_feed_id) as default_feed
           from podcast_feeds pf
           join users u
           on pf.owner_id = u.id
@@ -71,7 +62,7 @@ export async function deleteFeed (fastify, _opts) {
         `
 
         // TODO: check results
-        await fastify.pg.query(query)
+        await client.query(query)
 
         reply.status(202)
         fastify.otel.podcastFeedDeleteCounter.add(1)

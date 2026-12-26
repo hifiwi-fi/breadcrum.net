@@ -1,3 +1,4 @@
+/** @import { QueryResult } from 'pg' */
 /**
  * @import { PgClient } from '../types/pg-client.js'
  */
@@ -37,8 +38,9 @@ export async function createArchive ({
           returning id, url, title;
           `
 
+  /** @type {QueryResult<ArchiveCreate>} */
   const archiveResults = await client.query(createArchiveQuery)
-  /** @type {ArchiveCreate} */
   const archive = archiveResults.rows[0]
+  if (!archive) throw new Error('Failed to create archive')
   return archive
 }

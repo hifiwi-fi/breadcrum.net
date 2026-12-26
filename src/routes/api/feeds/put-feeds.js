@@ -1,4 +1,5 @@
 /* eslint-disable camelcase */
+import { withTenant } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { feedProps, feedReadProps } from './schemas/feed-base.js'
 
@@ -50,7 +51,7 @@ export async function putFeeds (fastify, _opts) {
       },
     },
     async function createFeedHandler (request, _reply) {
-      return fastify.pg.transact(async client => {
+      return withTenant(fastify.pg, request.user.id, async client => {
         const userId = request.user.id
 
         const {

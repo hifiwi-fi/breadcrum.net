@@ -1,4 +1,5 @@
-import type { PoolClient } from 'pg'
-import type { PostgresDb } from '@fastify/postgres'
+import type { QueryConfig, QueryResult, QueryResultRow } from 'pg'
 
-export type PgClient = PoolClient | PostgresDb
+export interface PgClient {
+  query<Row extends QueryResultRow = QueryResultRow>(query: string | QueryConfig, values?: unknown[]): Promise<QueryResult<Row>>
+}
