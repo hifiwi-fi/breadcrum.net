@@ -1,5 +1,6 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
+import { hashToken } from '#lib/auth-tokens.js'
 import { build } from '#test/helper.js'
 import {
   createTestUser,
@@ -8,7 +9,7 @@ import {
 
 await suite('create auth token', async () => {
   await test('create auth token - success cases', async (t) => {
-    const app = await build(t)
+    const app = await build(t, { AUTH_HASHED_TOKEN_ISSUANCE: true })
 
     await t.test('successfully creates a new auth token with note and protect', async (t) => {
       const user = await createTestUser(app, t)
@@ -30,7 +31,7 @@ await suite('create auth token', async () => {
       const createBody = JSON.parse(createRes.payload)
 
       // Check response structure
-      assert.ok(createBody.token, 'Should return JWT token')
+      assert.match(createBody.token, /^bc_ak_[A-Za-z0-9_-]{43}$/)
       assert.ok(createBody.auth_token, 'Should return auth token details')
       assert.strictEqual(typeof createBody.token, 'string', 'Token should be a string')
 
@@ -40,6 +41,15 @@ await suite('create auth token', async () => {
       assert.strictEqual(authToken.note, 'My work laptop', 'Should have correct note')
       assert.strictEqual(authToken.protect, true, 'Should have correct protect status')
       assert.strictEqual(authToken.is_current, false, 'New token should not be current')
+
+      assert.equal(createRes.headers['cache-control'], 'no-store')
+      assert.equal(authToken.token_prefix, createBody.token.slice(0, 12))
+      assert.equal('token_hash' in authToken, false)
+      const { rows: [stored] } = await app.pg.query(
+        'select token_hash from auth_tokens where jti = $1',
+        [authToken.jti]
+      )
+      assert.equal(stored.token_hash, hashToken(createBody.token))
     })
 
     await t.test('successfully creates a new auth token with minimal payload', async (t) => {
@@ -59,7 +69,7 @@ await suite('create auth token', async () => {
       const createBody = JSON.parse(createRes.payload)
 
       // Check response structure
-      assert.ok(createBody.token, 'Should return JWT token')
+      assert.match(createBody.token, /^bc_ak_[A-Za-z0-9_-]{43}$/)
       assert.ok(createBody.auth_token, 'Should return auth token details')
 
       // Check auth token details
@@ -187,6 +197,19 @@ await suite('create auth token', async () => {
       const currentToken = authBody.data.find((/** @type {any} */ t) => t.is_current)
       assert.ok(currentToken, 'Should find current token')
       assert.strictEqual(currentToken.note, 'Test token', 'Current token should be the newly created one')
+
+      const deleteResponse = await app.inject({
+        method: 'DELETE',
+        url: `/api/user/auth-tokens/${currentToken.jti}`,
+        headers: { authorization: `Bearer ${user.token}` },
+      })
+      assert.equal(deleteResponse.statusCode, 204)
+      const revoked = await app.inject({
+        method: 'GET',
+        url: '/api/user/auth-tokens',
+        headers: { authorization: `Bearer ${newToken}` },
+      })
+      assert.equal(revoked.statusCode, 401)
     })
 
     await t.test('returns all expected fields in auth_token', async (t) => {
@@ -234,7 +257,7 @@ await suite('create auth token', async () => {
   })
 
   await test('create auth token - validation', async (t) => {
-    const app = await build(t)
+    const app = await build(t, { AUTH_HASHED_TOKEN_ISSUANCE: true })
 
     await t.test('rejects note exceeding 255 characters', async (t) => {
       const user = await createTestUser(app, t)
@@ -341,7 +364,7 @@ await suite('create auth token', async () => {
   })
 
   await test('create auth token - security', async (t) => {
-    const app = await build(t)
+    const app = await build(t, { AUTH_HASHED_TOKEN_ISSUANCE: true })
 
     await t.test('each created token has unique jti', async (t) => {
       const user = await createTestUser(app, t)
@@ -370,7 +393,7 @@ await suite('create auth token', async () => {
       const token2Body = JSON.parse(token2Res.payload)
 
       assert.notStrictEqual(token1Body.auth_token.jti, token2Body.auth_token.jti, 'JTIs should be unique')
-      assert.notStrictEqual(token1Body.token, token2Body.token, 'JWT tokens should be unique')
+      assert.notStrictEqual(token1Body.token, token2Body.token, 'API keys should be unique')
     })
 
     await t.test('tokens are associated with correct user', async (t) => {
@@ -421,7 +444,7 @@ await suite('create auth token', async () => {
   })
 
   await test('create auth token - authentication', async (t) => {
-    const app = await build(t)
+    const app = await build(t, { AUTH_HASHED_TOKEN_ISSUANCE: true })
 
     await t.test('returns 401 when unauthenticated', async () => {
       const res = await app.inject({
