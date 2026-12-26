@@ -1,5 +1,6 @@
 import fp from 'fastify-plugin'
 import SQL from '@nearform/sql'
+import { apiKeyPrefix, hashToken, isApiKey } from '#lib/auth-tokens.js'
 
 /**
  * @import { FastifyRequest, FastifyBaseLogger } from 'fastify'
@@ -34,6 +35,26 @@ export { jwtEnvSchema } from './jwt.env-schema.js'
 export default fp(async function (fastify, _) {
   const secret = fastify.config.JWT_SECRET
   if (secret === undefined) throw new Error('JWT_SECRET is required for API authentication')
+  /**
+   * @param {FastifyRequest} request
+   * @param {{jti: string, owner_id: string, needs_update: boolean}} token
+   */
+  async function recordTokenUse (request, token) {
+    if (!token.needs_update) return
+    const userAgent = request.headers['user-agent']
+    const ip = request.ips?.at(-1) ?? request.ip
+
+    await fastify.pg.query(SQL`
+      update auth_tokens
+      set last_seen = now(), user_agent = ${userAgent || null}, ip = ${ip || null}::inet
+      where jti = ${token.jti}
+        and owner_id = ${token.owner_id}
+        and last_seen < now() - interval '24 hours'
+    `).catch(err => {
+      request.log.error({ err, jti: token.jti }, 'Failed to update auth token last_seen')
+    })
+  }
+
   fastify.register(import('@fastify/jwt'), {
     secret,
     cookie: {
@@ -41,59 +62,33 @@ export default fp(async function (fastify, _) {
       signed: true,
     },
     trusted: async (request, decodedToken) => {
-      const query = SQL`
-      SELECT
-        jti,
-        owner_id,
-        created_at,
-        user_agent,
-        ip,
-        last_seen,
-        (last_seen < NOW() - INTERVAL '24 hours') as needs_update
-      FROM auth_tokens
-      WHERE jti = ${decodedToken['jti']}
-        AND owner_id = ${decodedToken['id']}
-      `
-      /** @type {QueryResult<{
-       * jti: string,
-       * owner_id: string,
-       * created_at: Date,
-       * user_agent: string | null,
-       * ip: string | null,
-       * last_seen: Date,
-       * needs_update: boolean}>} */
-      const results = await fastify.pg.query(query)
-
-      // Only trust JWT tokens if they are still in the DB.
-      if (results.rowCount === 1) {
-        const token = results.rows[0]
-
-        if (token && token.needs_update) {
-          const userAgent = request.headers['user-agent']
-          const ip = Array.isArray(request.ips) ? [...request.ips].pop() : request.ip
-
-          const updateQuery = SQL`
-              UPDATE auth_tokens
-              SET
-                last_seen = NOW(),
-                user_agent = ${userAgent || null},
-                ip = ${ip || null}::inet
-              WHERE jti = ${token.jti}
-                AND owner_id = ${token.owner_id}
-            `
-
-          await fastify.pg.query(updateQuery).catch(err => {
-            request.log.error({ err, jti: token.jti }, 'Failed to update auth token last_seen')
-          })
-        }
-
-        return true
-      }
-
-      // TODO: Expire them automatically if they haven't been seen for over N days
-      return false
+      /** @type {QueryResult<{jti: string, owner_id: string, needs_update: boolean}>} */
+      const results = await fastify.pg.query(SQL`
+        select jti, owner_id, last_seen < now() - interval '24 hours' as needs_update
+        from auth_tokens
+        where jti = ${decodedToken['jti']}
+          and owner_id = ${decodedToken['id']}
+          and token_hash is null
+      `)
+      const token = results.rows[0]
+      if (!token) return false
+      await recordTokenUse(request, token)
+      return true
     },
   })
+
+  /** @param {string} token */
+  async function findApiKey (token) {
+    /** @type {QueryResult<{jti: string, owner_id: string, username: string, needs_update: boolean}>} */
+    const results = await fastify.pg.query(SQL`
+      select t.jti, t.owner_id, u.username,
+        t.last_seen < now() - interval '24 hours' as needs_update
+      from auth_tokens t
+      join users u on u.id = t.owner_id
+      where t.token_hash = ${hashToken(token)} and t.source = 'api'
+    `)
+    return results.rows[0]
+  }
 
   fastify.decorate('verifyJWT',
     /**
@@ -104,7 +99,15 @@ export default fp(async function (fastify, _) {
     async function (request) {
       fastify.otel.jwtVerifyCounter.add(1)
       try {
-        await request.jwtVerify()
+        const bearer = /^bearer ([^ ]+)$/i.exec(request.headers.authorization ?? '')?.[1]
+        if (bearer?.startsWith(apiKeyPrefix)) {
+          const token = isApiKey(bearer) ? await findApiKey(bearer) : undefined
+          if (!token) throw fastify.httpErrors.unauthorized('Invalid API key')
+          request.user = { id: token.owner_id, username: token.username, jti: token.jti }
+          await recordTokenUse(request, token)
+        } else {
+          await request.jwtVerify()
+        }
         const requestLogger = /** @type {FastifyBaseLogger & {setBindings?: (bindings: Record<string, unknown>) => void}} */ (request.log)
         requestLogger.setBindings?.({
           userId: request.user.id,
@@ -149,7 +152,8 @@ export default fp(async function (fastify, _) {
 
       /** @type {JwtUserWithTokenId} */
       const tokenBody = {
-        ...user,
+        id: user.id,
+        username: user.username,
         jti,
       }
       const token = await this.jwtSign(tokenBody)
@@ -194,5 +198,5 @@ export default fp(async function (fastify, _) {
     })
 }, {
   name: 'jwt',
-  dependencies: ['env', 'cookie', 'pg', 'otel-metrics'],
+  dependencies: ['env', 'cookie', 'pg', 'otel-metrics', 'sensible'],
 })

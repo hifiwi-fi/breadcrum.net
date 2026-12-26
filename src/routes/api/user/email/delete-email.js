@@ -30,8 +30,7 @@ export async function deleteEmailRoute (fastify, _opts) {
         const updateQuery = SQL`
           update users
           set ${SQL.glue(updates, ' , ')}
-          where id = ${userId}
-          returning username, email, pending_email_update, pending_email_update_token, pending_email_update_token_exp;
+          where id = ${userId};
         `
 
         await client.query(updateQuery)

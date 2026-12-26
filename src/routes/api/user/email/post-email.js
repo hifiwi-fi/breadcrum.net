@@ -1,9 +1,10 @@
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  */
 
 import SQL from '@nearform/sql'
-import { EMAIL_CONFIRM_TOKEN_EXP, EMAIL_CONFIRM_TOKEN } from './email-confirm-tokens.js'
+import { EMAIL_CONFIRM_TOKEN_EXP } from './email-confirm-tokens.js'
 import { userEditableUserProps } from '../schemas/user-base.js'
 import { resolveEmail } from 'resolve-email'
 
@@ -49,7 +50,7 @@ export async function postEmailRoute (fastify, _opts) {
       },
     },
     async function postEmailHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      const tx = await fastify.pg.transact(async client => {
         const userId = request.user.id
         const { email } = request.body
 
@@ -64,7 +65,11 @@ export async function postEmailRoute (fastify, _opts) {
         const hasExistingUserEmail = results.rows.length > 0
 
         if (hasExistingUserEmail) {
-          return reply.conflict('An account already exists with the requested email address')
+          return /** @type {const} */ ({
+            ok: false,
+            kind: 'conflict',
+            message: 'An account already exists with the requested email address',
+          })
         }
 
         // Check if the new email is blackholed
@@ -79,7 +84,11 @@ export async function postEmailRoute (fastify, _opts) {
         const isBlackholed = blackholeResults.rows.length > 0
 
         if (isBlackholed) {
-          return reply.unprocessableEntity('This email address cannot be used due to previous delivery issues. Please try a different email address or contact support@breadcrum.net for assistance.')
+          return /** @type {const} */ ({
+            ok: false,
+            kind: 'unprocessableEntity',
+            message: 'This email address cannot be used due to previous delivery issues. Please try a different email address or contact support@breadcrum.net for assistance.',
+          })
         }
 
         // Only validate email if EMAIL_VALIDATION is enabled
@@ -94,13 +103,18 @@ export async function postEmailRoute (fastify, _opts) {
           })
 
           if (!emailResolves) {
-            return reply.unprocessableEntity('There are problems with this email address, please try a different one.')
+            return /** @type {const} */ ({
+              ok: false,
+              kind: 'unprocessableEntity',
+              message: 'There are problems with this email address, please try a different one.',
+            })
           }
         }
 
+        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
         const updates = [
           SQL`pending_email_update = ${email}`,
-          SQL`pending_email_update_token = ${EMAIL_CONFIRM_TOKEN}`,
+          SQL`pending_email_update_token = ${storedToken}`,
           SQL`pending_email_update_token_exp = ${EMAIL_CONFIRM_TOKEN_EXP}`,
         ]
 
@@ -108,53 +122,61 @@ export async function postEmailRoute (fastify, _opts) {
           update users
           set ${SQL.glue(updates, ' , ')}
           where id = ${userId}
-          returning username, email, pending_email_update, pending_email_update_token, pending_email_update_token_exp;
+          returning username, email, pending_email_update;
         `
 
         const queryResults = await client.query(updateQuery)
-        await client.query('commit')
         const updatedUser = queryResults.rows.pop()
 
-        const verifyEmailSendJob = fastify.sendEmail({
-          toEmail: updatedUser.pending_email_update,
-          subject: 'Verify your updated email address',
-          text: verifyEmailUpdateBody({
-            username: updatedUser.username,
-            host: fastify.config.HOST,
-            transport: fastify.config.TRANSPORT,
-            token: updatedUser.pending_email_update_token,
-            oldEmail: updatedUser.email,
-            newEmail: updatedUser.pending_email_update,
-          }),
-        })
+        return /** @type {const} */ ({ ok: true, updatedUser, rawToken })
+      })
 
-        const notifyEmailSendJob = fastify.sendEmail({
-          toEmail: updatedUser.email,
-          subject: verifyEmailSubject,
-          text: notifyOldEmailBody({
-            username: updatedUser.username,
-            oldEmail: updatedUser.email,
-            newEmail: updatedUser.pending_email_update,
-          }),
-        })
+      if (!tx.ok) {
+        if (tx.kind === 'conflict') {
+          return reply.conflict(tx.message)
+        }
+        return reply.unprocessableEntity(tx.message)
+      }
 
-        await client.query('commit')
-        reply.code(202)
-        reply.send({
-          status: 'ok',
+      const { updatedUser, rawToken } = tx
+      const verifyEmailSendJob = fastify.sendEmail({
+        sensitive: true,
+        toEmail: updatedUser.pending_email_update,
+        subject: 'Verify your updated email address',
+        text: verifyEmailUpdateBody({
+          username: updatedUser.username,
+          host: fastify.config.HOST,
+          transport: fastify.config.TRANSPORT,
+          token: rawToken,
           oldEmail: updatedUser.email,
           newEmail: updatedUser.pending_email_update,
-          message: 'The newEmail will replace the active oldEmail after the user clicks the confirmation link sent to their newEmail addreess.',
-        })
-
-        await reply
-        // Request finished
-
-        await Promise.all([
-          verifyEmailSendJob,
-          notifyEmailSendJob,
-        ])
+        }),
       })
+
+      const notifyEmailSendJob = fastify.sendEmail({
+        toEmail: updatedUser.email,
+        subject: verifyEmailSubject,
+        text: notifyOldEmailBody({
+          username: updatedUser.username,
+          oldEmail: updatedUser.email,
+          newEmail: updatedUser.pending_email_update,
+        }),
+      })
+
+      reply.code(202).send({
+        status: 'ok',
+        oldEmail: updatedUser.email,
+        newEmail: updatedUser.pending_email_update,
+        message: 'The newEmail will replace the active oldEmail after the user clicks the confirmation link sent to their newEmail addreess.',
+      })
+
+      await reply
+      // Request finished
+
+      await Promise.all([
+        verifyEmailSendJob,
+        notifyEmailSendJob,
+      ])
     }
   )
 }

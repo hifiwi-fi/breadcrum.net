@@ -7,8 +7,8 @@
  */
 
 import { html } from 'htm/preact'
-import { useRef, useState, useCallback, useMemo } from 'preact/hooks'
-import { useMutation, useQueryClient } from '@tanstack/preact-query'
+import { useRef, useState, useCallback, useEffect, useMemo } from 'preact/hooks'
+import { useQueryClient } from '@tanstack/preact-query'
 import { useLSP } from '#hooks/useLSP.js'
 import { tc } from '#client/lib/typed-component.js'
 import { AuthTokenEdit } from './auth-token-edit.js'
@@ -27,7 +27,7 @@ export const ManageAuthTokenCreateField = ({ handleCancelEditMode }) => {
   const authTokensQueryKeyPrefix = useMemo(() => (
     ['auth-tokens', state.user?.id, state.apiUrl]
   ), [state.apiUrl, state.user?.id])
-  const [newToken, setNewToken] = useState(/** @type {TypeAuthTokenCreateResponseClient | null} */(null))
+  const [newToken, setNewToken] = useState(/** @type {string | null} */(null))
   const copyButton = useRef(/** @type {HTMLButtonElement | null} */ (null))
 
   const handleHideNewToken = useCallback(() => {
@@ -35,42 +35,44 @@ export const ManageAuthTokenCreateField = ({ handleCancelEditMode }) => {
     handleCancelEditMode()
   }, [handleCancelEditMode])
 
-  const createMutation = useMutation({
-    mutationFn: async (/** @type {TypeAuthTokenUpdate} */ { note, protect }) => {
+  const pending = useRef(/** @type {AbortController | null} */ (null))
+  useEffect(() => () => pending.current?.abort(), [])
+
+  const handleCreateSave = useCallback(async (/** @type {TypeAuthTokenUpdate} */ { note, protect }) => {
+    const controller = new AbortController()
+    pending.current = controller
+    try {
       const response = await fetch(`${state.apiUrl}/user/auth-tokens`, {
         method: 'post',
         headers: {
           'content-type': 'application/json',
         },
         body: JSON.stringify({ note, protect }),
+        signal: controller.signal,
       })
-      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
-        return await response.json()
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+        throw new Error(`Unable to create token (HTTP ${response.status})`)
       }
-      throw new Error(`${response.status} ${response.statusText}: ${await response.text()}`)
-    },
-    onSuccess: (data) => {
-      setNewToken(data)
-      queryClient.invalidateQueries({ queryKey: authTokensQueryKeyPrefix })
-    },
-  })
-
-  const handleCreateSave = useCallback(async (/** @type {TypeAuthTokenUpdate} */ update) => {
-    await createMutation.mutateAsync(update)
-  }, [createMutation])
+      /** @type {TypeAuthTokenCreateResponseClient} */
+      const data = await response.json()
+      if (!controller.signal.aborted) setNewToken(data.token)
+    } finally {
+      if (pending.current === controller) pending.current = null
+      await queryClient.invalidateQueries({ queryKey: authTokensQueryKeyPrefix })
+    }
+  }, [state.apiUrl, queryClient, authTokensQueryKeyPrefix])
 
   const handleNewTokenSelect = useCallback(async (/** @type{MouseEvent & {currentTarget: HTMLInputElement}} */ev) => {
     ev.currentTarget?.select()
   }, [])
 
   const handleNewTokenCopy = useCallback(async (/** @type{MouseEvent & {currentTarget: HTMLInputElement}} */_ev) => {
-    const token = newToken?.token
+    const token = newToken
     const button = /** @type {HTMLButtonElement | null} */ (/** @type {unknown} */ (copyButton.current))
     try {
       if (token) {
         await navigator.clipboard.writeText(token)
         if (button) button.innerText = 'Copied'
-        console.log('copied feed to clipboard')
       } else {
         throw new Error('New token not found')
       }
@@ -78,7 +80,7 @@ export const ManageAuthTokenCreateField = ({ handleCancelEditMode }) => {
       console.error(e)
       if (button) button.innerText = 'Error'
     }
-  }, [newToken?.token])
+  }, [newToken])
 
   return html`
   ${newToken
@@ -89,7 +91,7 @@ export const ManageAuthTokenCreateField = ({ handleCancelEditMode }) => {
             type="text"
             readonly
             onClick=${handleNewTokenSelect}
-            defaultValue="${newToken.token}"
+            defaultValue="${newToken}"
           />
           <button type="button" ref=${copyButton} onClick=${handleNewTokenCopy}>Copy</button>
           <button type="button" onClick=${handleHideNewToken}>Hide</button>

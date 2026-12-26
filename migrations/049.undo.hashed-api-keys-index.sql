@@ -1,0 +1,1 @@
+drop index concurrently idx_auth_tokens_token_hash;
