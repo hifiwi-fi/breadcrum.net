@@ -1,0 +1,1 @@
+drop index concurrently bookmarks_owner_id_id_key;
