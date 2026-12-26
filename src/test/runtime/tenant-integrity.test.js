@@ -25,8 +25,27 @@ const foreignKey = constraint => ({ code: '23503', constraint })
 
 test('tenant integrity migrations', { timeout: 120000 }, async t => {
   const { databaseUrl } = await integrationFixture(t)
+  await t.test('fresh database sessions bound SQL execution and lock waits', t => verifyTimeoutDefaults(t, databaseUrl))
   await t.test('upgrade and rollback preserve legacy writes and cascades', t => verifyTenantIntegrity(t, databaseUrl))
 })
+
+/** @param {TestContext} t @param {string} databaseUrl */
+async function verifyTimeoutDefaults (t, databaseUrl) {
+  const client = new Client({ connectionString: databaseUrl, ssl: false })
+  await client.connect()
+  t.after(() => client.end())
+  const { rows } = await client.query(`
+    select current_setting('statement_timeout') as statement,
+      current_setting('lock_timeout') as lock,
+      current_setting('idle_in_transaction_session_timeout') as idle
+  `)
+  assert.deepEqual(rows, [{ statement: '1min', lock: '5s', idle: '30s' }])
+
+  // Use a shorter value to verify cancellation without a minute-long sleep.
+  await client.query("set statement_timeout = '30ms'")
+  await assert.rejects(client.query('select pg_sleep(1)'), { code: '57014' })
+  await client.query('select 1')
+}
 
 /** @param {TestContext} t @param {string} databaseUrl */
 async function verifyTenantIntegrity (t, databaseUrl) {
