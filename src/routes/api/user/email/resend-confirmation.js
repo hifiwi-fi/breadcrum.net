@@ -45,16 +45,31 @@ export async function resendEmailVerificationRoute (fastify, _opts) {
       },
     },
     async function resendEmailVerificationHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      const tx = await fastify.pg.transact(async client => {
         const userId = request.user.id
         const { update } = request.body
 
         if (update) {
-          return await resendPendingEmailVerificationHandler({ userId, client, reply, fastify })
+          return await resendPendingEmailVerificationHandler({ userId, client, fastify })
         } else {
-          return await resendAccountEmailVerificationHandler({ userId, client, reply, fastify })
+          return await resendAccountEmailVerificationHandler({ userId, client, fastify })
         }
       })
+
+      if (!tx.ok) {
+        return reply.unprocessableEntity(tx.message)
+      }
+
+      const emailSendJob = fastify.sendEmail(tx.email)
+
+      reply.code(202).send({
+        status: 'ok',
+      })
+
+      await reply
+      // Request finished
+
+      await emailSendJob
     }
   )
 }

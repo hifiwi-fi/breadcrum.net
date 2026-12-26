@@ -1,6 +1,6 @@
-/* eslint-disable camelcase */
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 import SQL from '@nearform/sql'
-import { PASSWORD_RESET_EXP, PASSWORD_RESET_TOKEN } from './password-reset-token.js'
+import { PASSWORD_RESET_EXP } from './password-reset-token.js'
 import { userEditableUserProps } from '../schemas/user-base.js'
 
 /**
@@ -44,11 +44,11 @@ export async function resetPasswordRoute (fastify, _opts) {
       },
     },
     async function resetPasswordHandler (request, reply) {
-      return fastify.pg.transact(async client => {
+      const tx = await fastify.pg.transact(async client => {
         const { email } = request.body
 
         const resetPasswordUser = SQL`
-          select id, email, username, email_confirmed, password_reset_token, password_reset_token_exp
+          select id, email, username
           from users
           where email = ${email}
           fetch first row only;
@@ -58,47 +58,55 @@ export async function resetPasswordRoute (fastify, _opts) {
         const user = results.rows.pop()
 
         if (!user) {
-          return reply.notFound('No user with that email address found')
+          return /** @type {const} */ ({
+            ok: false,
+            message: 'No user with that email address found',
+          })
         }
 
+        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
         const updates = [
-          SQL`password_reset_token = ${PASSWORD_RESET_TOKEN}`,
+          SQL`password_reset_token = ${storedToken}`,
           SQL`password_reset_token_exp = ${PASSWORD_RESET_EXP}`,
         ]
 
         const updateQuery = SQL`
           update users
           set ${SQL.glue(updates, ' , ')}
-          where id = ${user.id}
-          returning password_reset_token, password_reset_token_exp;
+          where id = ${user.id};
         `
 
-        const resetTokenResults = await client.query(updateQuery)
-        const { password_reset_token } = resetTokenResults.rows.pop()
+        await client.query(updateQuery)
 
-        const emailSendJob = fastify.sendEmail({
-          toEmail: user.email,
-          subject: 'Password reset request',
-          text: passwordResetBody({
-            token: password_reset_token,
-            userId: user.id,
-            username: user.username,
-            host: fastify.config.HOST,
-            transport: fastify.config.TRANSPORT,
-            email: user.email,
-          }),
-        })
-
-        await client.query('commit')
-        reply.code(202)
-        reply.send({
-          status: 'ok',
-        })
-        await reply
-        // Request finished
-
-        await emailSendJob
+        return /** @type {const} */ ({ ok: true, user, rawToken })
       })
+
+      if (!tx.ok) {
+        return reply.notFound(tx.message)
+      }
+
+      const { user, rawToken } = tx
+      const emailSendJob = fastify.sendEmail({
+        sensitive: true,
+        toEmail: user.email,
+        subject: 'Password reset request',
+        text: passwordResetBody({
+          token: rawToken,
+          userId: user.id,
+          username: user.username,
+          host: fastify.config.HOST,
+          transport: fastify.config.TRANSPORT,
+          email: user.email,
+        }),
+      })
+
+      reply.code(202).send({
+        status: 'ok',
+      })
+      await reply
+      // Request finished
+
+      await emailSendJob
     }
   )
 }

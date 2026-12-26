@@ -1,8 +1,8 @@
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /* eslint-disable camelcase */
 import SQL from '@nearform/sql'
 import { verifyEmailBody } from '../user/email/resend-account-confirmation.js'
 import {
-  EMAIL_CONFIRM_TOKEN,
   EMAIL_CONFIRM_TOKEN_EXP,
 } from '../user/email/email-confirm-tokens.js'
 import { getPasswordHashQuery } from '../user/password/password-hash.js'
@@ -69,17 +69,18 @@ export default async function registerRoutes (fastify, _opts) {
       },
     },
     async function (request, reply) {
-      return fastify.pg.transact(async client => {
+      const tx = await fastify.pg.transact(async client => {
         const { registration } = await fastify.getFlags({
           pgClient: client,
           frontend: true,
           backend: false,
         })
         if (!registration) {
-          reply.code(403)
-          return {
+          return /** @type {const} */ ({
+            ok: false,
+            kind: 'closed',
             error: 'Registration is closed. Please try again later.',
-          }
+          })
         }
         const {
           username,
@@ -94,7 +95,7 @@ export default async function registerRoutes (fastify, _opts) {
 
         if (fastify.config.TURNSTILE_VALIDATE) {
           if (!turnstile_token) {
-            return reply.unprocessableEntity('Turnstile verification failed.')
+            return /** @type {const} */ ({ ok: false, kind: 'unprocessableEntity', message: 'Turnstile verification failed.' })
           }
 
           const params = new URLSearchParams({
@@ -119,16 +120,16 @@ export default async function registerRoutes (fastify, _opts) {
 
             if (statusCode < 200 || statusCode >= 300) {
               request.log.warn({ status: statusCode, result }, 'Turnstile verification request failed.')
-              return reply.unprocessableEntity('Turnstile verification failed.')
+              return /** @type {const} */ ({ ok: false, kind: 'unprocessableEntity', message: 'Turnstile verification failed.' })
             }
 
             if (!result?.success) {
               request.log.info({ errors: result?.['error-codes'] }, 'Turnstile verification failed.')
-              return reply.unprocessableEntity('Turnstile verification failed.')
+              return /** @type {const} */ ({ ok: false, kind: 'unprocessableEntity', message: 'Turnstile verification failed.' })
             }
           } catch (error) {
             request.log.error({ err: error }, 'Turnstile verification error.')
-            return reply.unprocessableEntity('Turnstile verification failed.')
+            return /** @type {const} */ ({ ok: false, kind: 'unprocessableEntity', message: 'Turnstile verification failed.' })
           }
         }
 
@@ -142,7 +143,7 @@ export default async function registerRoutes (fastify, _opts) {
         const usernameResults = await client.query(usernameQuery)
 
         if (usernameResults.rows.length > 0) {
-          return reply.conflict('Username is already taken.')
+          return /** @type {const} */ ({ ok: false, kind: 'conflict', message: 'Username is already taken.' })
         }
 
         const emailQuery = SQL`
@@ -155,7 +156,7 @@ export default async function registerRoutes (fastify, _opts) {
         const emailResults = await client.query(emailQuery)
 
         if (emailResults.rows.length > 0) {
-          return reply.conflict('Email is already taken.')
+          return /** @type {const} */ ({ ok: false, kind: 'conflict', message: 'Email is already taken.' })
         }
 
         // Only validate email if EMAIL_VALIDATION is enabled
@@ -170,10 +171,11 @@ export default async function registerRoutes (fastify, _opts) {
           })
 
           if (!emailResolves) {
-            return reply.unprocessableEntity('There are problems with this email address, please try a different one.')
+            return /** @type {const} */ ({ ok: false, kind: 'unprocessableEntity', message: 'There are problems with this email address, please try a different one.' })
           }
         }
 
+        const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
         const query = SQL`
           insert into users (
               username,
@@ -188,7 +190,7 @@ export default async function registerRoutes (fastify, _opts) {
               ${username},
               ${email},
               ${getPasswordHashQuery(password)},
-              ${EMAIL_CONFIRM_TOKEN},
+              ${storedToken},
               ${EMAIL_CONFIRM_TOKEN_EXP},
               ${newsletter_subscription},
               ${ip || null}::inet,
@@ -199,7 +201,6 @@ export default async function registerRoutes (fastify, _opts) {
             email,
             username,
             email_confirmed,
-            email_verify_token,
             newsletter_subscription,
             admin,
             created_at,
@@ -207,38 +208,48 @@ export default async function registerRoutes (fastify, _opts) {
           `
 
         const results = await client.query(query)
-        const { email_verify_token, ...user } = results.rows[0]
+        const user = results.rows[0]
 
-        await client.query('commit')
-
-        const token = await reply.createJWTToken({ id: user.id, username: user.username }, 'web')
-        reply.setJWTCookie(token)
-
-        fastify.otel.userCreatedCounter.add(1)
-
-        const emailSendJob = fastify.sendEmail({
-          toEmail: email,
-          subject: 'Verify your account email address',
-          text: verifyEmailBody({
-            username: user.username,
-            host: fastify.config.HOST,
-            transport: fastify.config.TRANSPORT,
-            token: email_verify_token,
-          }),
-        })
-
-        await client.query('commit')
-        reply.code(201)
-        reply.send({
-          token,
-          user,
-        })
-
-        await reply
-        // Request finished
-
-        await emailSendJob
+        return /** @type {const} */ ({ ok: true, user, email, rawToken })
       })
+
+      if (!tx.ok) {
+        if (tx.kind === 'closed') {
+          return reply.code(403).send({ error: tx.error })
+        }
+        if (tx.kind === 'conflict') {
+          return reply.conflict(tx.message)
+        }
+        return reply.unprocessableEntity(tx.message)
+      }
+
+      const { user, email, rawToken } = tx
+      const token = await reply.createJWTToken({ id: user.id, username: user.username }, 'web')
+      reply.setJWTCookie(token)
+
+      fastify.otel.userCreatedCounter.add(1)
+
+      const emailSendJob = fastify.sendEmail({
+        sensitive: true,
+        toEmail: email,
+        subject: 'Verify your account email address',
+        text: verifyEmailBody({
+          username: user.username,
+          host: fastify.config.HOST,
+          transport: fastify.config.TRANSPORT,
+          token: rawToken,
+        }),
+      })
+
+      reply.code(201).send({
+        token,
+        user,
+      })
+
+      await reply
+      // Request finished
+
+      await emailSendJob
     }
   )
 }

@@ -114,6 +114,7 @@ export function parseUserAgent (authToken) {
  * @typedef {object} AuthTokenQueryRead
  * @property {string} jti
  * @property {AuthTokenSource} source
+ * @property {string | null} token_prefix
  * @property {Date} created_at
  * @property {Date} updated_at
  * @property {Date} last_seen
@@ -187,6 +188,7 @@ export const getAuthTokensQuery = ({
         note,
         protect,
         source,
+        token_prefix,
         ${currentJti ? SQL`(jti = ${currentJti}) as is_current` : SQL`false as is_current`}
       FROM auth_tokens
       WHERE owner_id = ${userId}
@@ -210,6 +212,7 @@ export const getAuthTokensQuery = ({
       note,
       protect,
       source,
+      token_prefix,
       is_current
     FROM tokens_page
     ORDER BY last_seen ${sortAsc ? SQL`ASC` : SQL`DESC`}, jti ${sortAsc ? SQL`ASC` : SQL`DESC`}

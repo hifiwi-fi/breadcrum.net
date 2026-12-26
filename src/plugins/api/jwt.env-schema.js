@@ -5,6 +5,7 @@
 export const jwtEnvSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   properties: {
     JWT_SECRET: { type: 'string' },
+    AUTH_HASHED_TOKEN_ISSUANCE: { type: 'boolean', default: false },
   },
   required: ['JWT_SECRET'],
 })

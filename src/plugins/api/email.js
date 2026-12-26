@@ -53,7 +53,6 @@ export default fp(async function (fastify, _) {
         user: fastify.config.SMTP_USER,
         pass: fastify.config.SMTP_PASS,
       },
-      // @ts-ignore
       logger: fastify.log,
       pool: false, // Throws errors when the pool times out
     }
@@ -83,13 +82,15 @@ export default fp(async function (fastify, _) {
      * @param {string} options.text    The text boy of the email
      * @param {string} options.toEmail The email address to sent to
      * @param {string} options.subject The email subject
+     * @param {boolean} [options.sensitive] Whether the message contains a credential
      * @param {boolean} [options.includeUnsubscribe] Whether to include an unsubscribe link
      */
     async function sendEmail ({
       toEmail,
       subject,
       text,
-      includeUnsubscribe
+      includeUnsubscribe,
+      sensitive = false,
     }) {
       if (transport) {
       // If A transport is configured
@@ -111,7 +112,7 @@ export default fp(async function (fastify, _) {
                 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
               },
             })
-            fastify.log.info({ results }, `Sent email: ${toEmail}`)
+            fastify.log.info({ toEmail, messageId: results.messageId }, `Sent email: ${toEmail}`)
             return results
           } else {
             fastify.log.warn({ toEmail, subject }, `Skipping message to blackholed email address: ${toEmail}`)
@@ -121,8 +122,7 @@ export default fp(async function (fastify, _) {
           fastify.log.error(new Error('Error sending email', { cause: err }))
         }
       } else {
-      // Just log without
-        fastify.log.warn({ toEmail, subject, text }, 'No SMTP transport configured. Just logging.')
+        fastify.log.warn({ toEmail, subject, ...(!sensitive && { text }) }, 'No SMTP transport configured')
       }
     })
 }, {

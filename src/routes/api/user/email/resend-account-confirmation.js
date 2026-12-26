@@ -1,36 +1,40 @@
+import { generateOneTimeToken } from '#lib/auth-tokens.js'
 /**
- * @import { FastifyInstance, FastifyReply } from 'fastify'
+ * @import { FastifyInstance } from 'fastify'
  * @import { PgClient } from '#resources/types/pg-client.js'
  */
 import SQL from '@nearform/sql'
-import { EMAIL_CONFIRM_TOKEN, EMAIL_CONFIRM_TOKEN_EXP } from './email-confirm-tokens.js'
+import { EMAIL_CONFIRM_TOKEN_EXP } from './email-confirm-tokens.js'
 
 /**
  * @param  {object} params
  * @param  {string} params.userId
  * @param  {PgClient} params.client
- * @param  {FastifyReply} params.reply  [description]
  * @param  {FastifyInstance} params.fastify
  */
 export async function resendAccountEmailVerificationHandler ({
-  userId, client, reply, fastify,
+  userId, client, fastify,
 }) {
   const verifyQuery = SQL`
-          select id, email, username, email_confirmed, email_verify_token, email_verify_token_exp
+          select id, email, username, email_confirmed
           from users
           where id = ${userId}
-          fetch first row only;
+          fetch first row only for update;
         `
 
   const results = await client.query(verifyQuery)
   const user = results.rows.pop()
 
   if (user.email_confirmed) {
-    return reply.unprocessableEntity('Email is already confirmed')
+    return /** @type {const} */ ({
+      ok: false,
+      message: 'Email is already confirmed',
+    })
   }
 
+  const { token: rawToken, storedToken } = generateOneTimeToken(fastify.config.AUTH_HASHED_TOKEN_ISSUANCE)
   const updates = [
-    SQL`email_verify_token = ${EMAIL_CONFIRM_TOKEN}`,
+    SQL`email_verify_token = ${storedToken}`,
     SQL`email_verify_token_exp = ${EMAIL_CONFIRM_TOKEN_EXP}`,
   ]
 
@@ -38,33 +42,26 @@ export async function resendAccountEmailVerificationHandler ({
           update users
           set ${SQL.glue(updates, ' , ')}
           where id = ${userId}
-          returning username, email, email_verify_token, email_verify_token_exp;
+          returning username, email;
         `
 
   const queryResults = await client.query(updateQuery)
   const updatedUser = queryResults.rows.pop()
 
-  const emailSendJob = fastify.sendEmail({
-    toEmail: updatedUser.email,
-    subject: 'Verify your email address',
-    text: verifyEmailBody({
-      username: updatedUser.username,
-      transport: fastify.config.TRANSPORT,
-      host: fastify.config.HOST,
-      token: updatedUser.email_verify_token,
-    }),
+  return /** @type {const} */ ({
+    ok: true,
+    email: {
+      sensitive: true,
+      toEmail: updatedUser.email,
+      subject: 'Verify your email address',
+      text: verifyEmailBody({
+        username: updatedUser.username,
+        transport: fastify.config.TRANSPORT,
+        host: fastify.config.HOST,
+        token: rawToken,
+      }),
+    },
   })
-
-  await client.query('commit')
-  reply.code(202)
-  reply.send({
-    status: 'ok',
-  })
-
-  await reply
-  // Request finished
-
-  await emailSendJob
 }
 
 /**

@@ -66,6 +66,7 @@ try {
       REDIS_CACHE_URL: services.redisUrl,
       COOKIE_SECRET: randomUUID(),
       JWT_SECRET: randomUUID(),
+      AUTH_HASHED_TOKEN_ISSUANCE: 'true',
       EMAIL_SENDING: 'false',
       EMAIL_VALIDATION: 'false',
       RATE_LIMITING: 'false',
