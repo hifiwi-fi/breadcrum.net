@@ -52,6 +52,7 @@ export default fp(async function (fastify, _) {
         (last_seen < NOW() - INTERVAL '24 hours') as needs_update
       FROM auth_tokens
       WHERE jti = ${decodedToken['jti']}
+        AND owner_id = ${decodedToken['id']}
       `
       /** @type {QueryResult<{
        * jti: string,
@@ -80,7 +81,8 @@ export default fp(async function (fastify, _) {
                 last_seen = NOW(),
                 user_agent = ${userAgent || null},
                 ip = ${ip || null}::inet
-              WHERE jti = ${decodedToken['jti']}
+              WHERE jti = ${token.jti}
+                AND owner_id = ${token.owner_id}
             `
 
           // We don' await this promise so that we don't block requests
