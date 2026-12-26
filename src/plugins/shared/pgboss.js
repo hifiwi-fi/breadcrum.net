@@ -24,7 +24,7 @@ async function queuePlugin (fastify, opts) {
     },
     logger: fastify.log,
     pgBossOptions: {
-      connectionString: fastify.config.DATABASE_URL,
+      connectionString: fastify.config.PGBOSS_DATABASE_URL ?? fastify.config.DATABASE_URL,
       connectionTimeoutMillis: fastify.config.PG_CONNECTION_TIMEOUT_MS,
       // Producers must not run the scheduler or background queue supervision.
       schedule: opts.role !== 'api',
