@@ -7,6 +7,7 @@ import { parseEnv } from 'node:util'
 import { Client, escapeIdentifier } from 'pg'
 
 import { pgEnvSchema } from '#plugins/shared/pg.env-schema.js'
+import { worktreeEnv } from './worktree-env.js'
 
 /** @import { QueryResult } from 'pg' */
 
@@ -81,27 +82,6 @@ function assertMaster (main) {
     encoding: 'utf8',
   }).trim().split('\n')
   if (head !== master) throw new Error('Check out master in the main worktree before cloning its database.')
-}
-
-/**
- * Preserve the source dotenv text and append overrides for both the app and Postgrator.
- * Verify the appended values round-trip before creating the database.
- * @param {string} source - Contents of the main checkout's `.env`.
- * @param {Record<string, string>} overrides - Worktree-specific connection and ownership settings.
- * @returns {string} Contents for the new worktree's `.env`.
- */
-function worktreeEnv (source, overrides) {
-  let result = `${source}\n\n# Local worktree database (used by the app and Postgrator)\n`
-  for (const [key, value] of Object.entries(overrides)) {
-    const quote = ['"', "'", '`'].find(quote => !value.includes(quote))
-    if (!quote) throw new Error(`Cannot quote ${key} in the worktree .env.`)
-    result += `${key}=${quote}${value}${quote}\n`
-  }
-  const parsed = parseEnv(result)
-  if (Object.entries(overrides).some(([key, value]) => parsed[key] !== value)) {
-    throw new Error('Could not write database settings safely to the worktree .env.')
-  }
-  return result
 }
 
 /**
