@@ -5,3 +5,13 @@ name = "Breadcrum"
 script = '''
 sh .codex/setup-worktree.sh
 '''
+
+[cleanup]
+script = '''
+sh .codex/cleanup-worktree.sh
+'''
+
+[[actions]]
+name = "Clean up worktree database"
+icon = "trash"
+command = "sh .codex/cleanup-worktree.sh"
