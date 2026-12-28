@@ -214,19 +214,13 @@ function runWorktreeDb (action, target, main, env = {}) {
   })
 }
 
-test('worktree database setup refuses non-master, remote and production sources', async t => {
+test('worktree database setup reads the main env without requiring git and rejects remote and production sources', async t => {
   const { dir, bin } = await fixture(t)
   const main = join(dir, 'main')
   const target = join(dir, 'target')
   await mkdir(main)
   await mkdir(target)
-  await stub(bin, 'git', 'printf "%s\\n" "$HEAD" master')
-  const env = { PATH: bin, HEAD: 'feature' }
-  const notMaster = runWorktreeDb('create', target, main, env)
-  assert.equal(notMaster.status, 1)
-  assert.match(notMaster.stderr, /Check out master/)
-
-  env.HEAD = 'master'
+  const env = { PATH: bin }
   for (const url of ['postgres://user@db.example/master', 'postgres://user@localhost/master?host=db.example']) {
     await writeFile(join(main, '.env'), `DATABASE_URL=${url}\n`)
     const remote = runWorktreeDb('create', target, main, env)

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { userInfo } from 'node:os'
@@ -71,18 +70,6 @@ async function envStat (path) {
   }
 }
 
-/**
- * Require the main checkout to match local `master` before using its database as a template.
- * This checks the Git commit, not whether the database has the matching migrations applied.
- * @param {string} main - Absolute path to the main checkout.
- */
-function assertMaster (main) {
-  const [head, master] = execFileSync('git', ['rev-parse', 'HEAD', 'refs/heads/master'], {
-    cwd: main,
-    encoding: 'utf8',
-  }).trim().split('\n')
-  if (head !== master) throw new Error('Check out master in the main worktree before cloning its database.')
-}
 
 /**
  * Create a PostgreSQL clone for a linked worktree or drop its existing clone.
@@ -137,7 +124,6 @@ async function main () {
     console.log('Preserving existing .env file or symlink; no new database cloned.')
     return
   }
-  assertMaster(main)
   const source = await readFile(join(main, '.env'), 'utf8')
   const env = parseEnv(source)
   if ([env['ENV'], env['NODE_ENV'], process.env['ENV'], process.env['NODE_ENV']].includes('production')) {
@@ -170,7 +156,7 @@ async function main () {
       throw error
     }
   })
-  console.log(`Cloned the master database into ${name}.`)
+  console.log(`Cloned the source database into ${name}.`)
 }
 
 try {
