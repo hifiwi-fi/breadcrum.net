@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { lstat, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { parseEnv } from 'node:util'
@@ -117,6 +117,14 @@ async function main () {
   if (target === main) throw new Error('Worktree database tasks cannot run on the main checkout.')
   const envPath = join(target, '.env')
   const stat = await envStat(envPath)
+  let replaceSharedEnvLink = false
+  if (stat?.isSymbolicLink()) {
+    try {
+      replaceSharedEnvLink = await realpath(envPath) === await realpath(join(main, '.env'))
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error
+    }
+  }
   const id = createHash('sha256').update(target).digest('hex').slice(0, 32)
   const name = `${prefix}${id}`
   const identifier = escapeIdentifier(name)
@@ -145,7 +153,7 @@ async function main () {
     return
   }
 
-  if (stat) {
+  if (stat && !replaceSharedEnvLink) {
     console.log('Preserving existing .env file or symlink; no new database cloned.')
     return
   }
@@ -173,6 +181,7 @@ async function main () {
     await client.query(`create database ${identifier} template ${escapeIdentifier(database)}`)
     try {
       await client.query(`comment on database ${identifier} is '${owner}'`)
+      if (replaceSharedEnvLink) await unlink(envPath)
       await writeFile(envPath, config, { flag: 'wx', mode: 0o600 })
     } catch (error) {
       await client.query(`drop database ${identifier}`)

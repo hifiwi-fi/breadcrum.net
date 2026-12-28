@@ -5,6 +5,9 @@
 export const pgEnvSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   properties: {
     DATABASE_URL: { type: 'string', default: 'postgres://postgres@localhost/breadcrum' },
+    // postgrator-cli uses libpq environment variables instead of DATABASE_URL.
+    PGUSER: { type: 'string', default: 'postgres' },
+    PGDATABASE: { type: 'string', default: 'breadcrum' },
     // pg default: 0, disabled; fail fast when PgBouncer cannot be reached
     PG_CONNECTION_TIMEOUT_MS: { type: 'integer', default: 5000 },
     // pg default: 0; only used because keepAlive is enabled below
