@@ -178,6 +178,8 @@ async function main () {
     PGSSLMODE: 'disable',
   })
   await withAdmin(url, async client => {
+    console.log(`Disconnecting clients from local source database ${database} before cloning.`)
+    await client.query('select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()', [database])
     await client.query(`create database ${identifier} template ${escapeIdentifier(database)}`)
     try {
       await client.query(`comment on database ${identifier} is '${owner}'`)
