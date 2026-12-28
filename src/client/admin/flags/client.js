@@ -3,7 +3,7 @@
 /** @import { FunctionComponent } from 'preact' */
 
 import { html } from 'htm/preact'
-import { useCallback, useMemo, useRef } from 'preact/hooks'
+import { useCallback, useMemo, useRef, useState } from 'preact/hooks'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/preact-query'
 import { defaultFrontendFlags } from '#plugins/api/flags/frontend-flags.js'
 import { defaultBackendFlags } from '#plugins/api/flags/backend-flags.js'
@@ -12,19 +12,20 @@ import { useLSP } from '#hooks/useLSP.js'
 import { mountPage } from '#client/lib/mount-page.js'
 
 /**
- * @typedef {'boolean' | 'string'} FlagType
+ * @typedef {'boolean' | 'string' | 'number' | 'integer'} FlagType
  * @typedef {{ type: 'boolean', default: boolean, description: string }} BooleanFlagMeta
  * @typedef {{ type: 'string', default: string, description: string }} StringFlagMeta
- * @typedef {BooleanFlagMeta | StringFlagMeta} FlagMeta
+ * @typedef {{ type: 'number' | 'integer', default: number, description: string, minimum?: number }} NumberFlagMeta
+ * @typedef {BooleanFlagMeta | StringFlagMeta | NumberFlagMeta} FlagMeta
  * @typedef {Record<string, FlagMeta>} FlagDefinitions
- * @typedef {Record<string, boolean | string>} FlagValues
+ * @typedef {Record<string, boolean | string | number>} FlagValues
  */
 
 /** @type {FlagDefinitions} */
-const defaultFlags = /** @type {FlagDefinitions} */ ({
+const defaultFlags = /** @type {FlagDefinitions} */ (/** @type {unknown} */ ({
   ...defaultFrontendFlags,
   ...defaultBackendFlags,
-})
+}))
 
 const noticeMessageFlagConfig = /** @type {const} */ ({
   service_notice_message: {
@@ -69,6 +70,7 @@ export const Page = () => {
   const queryClient = useQueryClient()
 
   const formRef = useRef(/** @type {HTMLFormElement | null} */(null))
+  const [validationError, setValidationError] = useState(/** @type {Error | null} */(null))
   const noticeColorFlags = useMemo(
     () => /** @type {Set<string>} */ (
       new Set(Object.values(noticeMessageFlagConfig).map(entry => entry.colorFlag))
@@ -117,6 +119,7 @@ export const Page = () => {
   // Wrapper is necessary: reads typed values from DOM form elements before calling mutate
   const handleFlagSave = useCallback((/** @type {Event} */ev) => {
     ev.preventDefault()
+    setValidationError(null)
 
     const form = formRef.current
     if (!form) return
@@ -129,6 +132,22 @@ export const Page = () => {
 
       if (flagMeta.type === 'boolean') {
         payload[flag] = formElement.checked
+      } else if (flagMeta.type === 'number' || flagMeta.type === 'integer') {
+        const rawValue = formElement.value.trim()
+        const parsed = Number(rawValue)
+        if (rawValue === '' || !Number.isFinite(parsed)) {
+          setValidationError(new Error(`Invalid numeric value for flag "${flag}"`))
+          return
+        }
+        if (flagMeta.type === 'integer' && !Number.isInteger(parsed)) {
+          setValidationError(new Error(`Flag "${flag}" must be an integer`))
+          return
+        }
+        if (flagMeta.minimum !== undefined && parsed < flagMeta.minimum) {
+          setValidationError(new Error(`Flag "${flag}" must be at least ${flagMeta.minimum}`))
+          return
+        }
+        payload[flag] = parsed
       } else {
         payload[flag] = formElement.value
       }
@@ -138,7 +157,7 @@ export const Page = () => {
   }, [saveMutation, formRef])
 
   const isLoading = serverFlagsLoading || saveMutation.isPending
-  const displayError = serverFlagsError || saveMutation.error
+  const displayError = validationError || serverFlagsError || saveMutation.error
 
   return html`
     <div class="bc-admin-flags">
@@ -194,7 +213,7 @@ export const Page = () => {
  * @typedef {{
  *   flag: string,
  *   flagMeta: FlagMeta,
- *   serverValue?: boolean | string,
+ *   serverValue?: boolean | string | number,
  *   disabled: boolean
  * }} FlagEntryProps
  */
@@ -214,6 +233,7 @@ const FlagEntry = ({ flag, flagMeta, serverValue, disabled }) => {
           disabled=${disabled}
           serverValue=${serverValue}
           defaultValue=${flagMeta.default}
+          minimum=${'minimum' in flagMeta ? flagMeta.minimum : undefined}
           flag=${flag}
         />
       </div>
@@ -226,7 +246,7 @@ const FlagEntry = ({ flag, flagMeta, serverValue, disabled }) => {
  * @typedef {{
  *   flag: string,
  *   flagMeta: FlagMeta,
- *   serverValue?: boolean | string,
+ *   serverValue?: boolean | string | number,
  *   disabled: boolean,
  *   colorFlag: string,
  *   colorLabel: string,
@@ -341,18 +361,32 @@ const NoticeMessageEntry = ({
  *   type: FlagType,
  *   disabled: boolean,
  *   flag: string,
- *   serverValue?: boolean | string,
- *   defaultValue: boolean | string
+ *   serverValue?: boolean | string | number,
+ *   defaultValue: boolean | string | number,
+ *   minimum?: number | undefined
  * }} TypeMapProps
  */
 
 /**
  * @type {FunctionComponent<TypeMapProps>}
  */
-const TypeMap = ({ type, disabled, flag, serverValue, defaultValue }) => {
+const TypeMap = ({ type, disabled, flag, serverValue, defaultValue, minimum }) => {
   switch (type) {
     case 'boolean': {
       return html`<input class="bc-admin-flags-checkbox" id=${flag} disabled=${disabled} type='checkbox' name=${flag} checked=${serverValue ?? defaultValue} />`
+    }
+    case 'number':
+    case 'integer': {
+      return html`<input
+        class="bc-admin-flags-input"
+        id=${flag}
+        disabled=${disabled}
+        type="number"
+        name=${flag}
+        step=${type === 'integer' ? '1' : 'any'}
+        min=${minimum}
+        defaultValue=${serverValue ?? defaultValue}
+      />`
     }
     default: {
       return html`<input class="bc-admin-flags-input" id=${flag} disabled=${disabled} name=${flag} defaultValue=${serverValue ?? defaultValue} />`

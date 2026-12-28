@@ -4,12 +4,15 @@
 
 import { html } from 'htm/preact'
 // import { useUser } from '#hooks/useUser.js'
+import { useFlags } from '#hooks/useFlags.js'
 import { Badge } from '#components/badge/badge.js'
 import { mountPage } from '#client/lib/mount-page.js'
 
 /** @type {FunctionComponent} */
 export const Page = () => {
   // const { user } = useUser()
+  const { flags } = useFlags()
+  const billingEnabled = Boolean(flags?.['billing_enabled'])
 
   // useEffect(() => {
   //   if (user) window.location.replace('/bookmarks')
@@ -17,25 +20,56 @@ export const Page = () => {
 
   return html`
     <div class="bc-marketing">
-      <${Badge}><a href="/register">Early Access</a><//>
+      ${billingEnabled
+        ? html`<${Badge}><a href="/docs/subscriptions/">Subscribe now!</a><//>`
+        : html`<${Badge}><a href="/register">Early Access</a><//>`
+      }
       <div class="bc-marketing-hero">
         <div class="bc-marketing-hero-icon">
-          <img src="/static/bread.png" />
+          <img src="/static/bread.png" alt="Breadcrum logo" />
         </div>
-        <h1 class="bc-marking-hero-title">
+        <h1 class="bc-marketing-hero-title">
           Breadcrum
         </h1>
-        <p class="bc-marking-hero-description">
-          Breadcrum is a bookmaking service for collecting your
-          links and articles with media super powers. Podcast anything.
+        <p class="bc-marketing-hero-description">
+          Breadcrum is a bookmarking service for collecting links, articles, and web media.
+        </p>
+        <p class="bc-marketing-hero-links">
+          <a href="/register">Create free account</a> ·
+          <a href="/docs/subscriptions/">View plans and pricing</a>
         </p>
 
         <div class="bc-marketing-hero-screenshot">
           <picture>
-            <source srcSet="./static/screenshots/bookmark-window-dark.png" media="(prefers-color-scheme: dark)" />
-            <img src="./static/screenshots/bookmark-window-light.png" alt="Screenshot of Breadcrum.net" />
+            <source srcSet="/static/screenshots/bookmark-window-dark.png" media="(prefers-color-scheme: dark)" />
+            <img src="/static/screenshots/bookmark-window-light.png" alt="Screenshot of Breadcrum.net" />
           </picture>
         </div>
+      </div>
+
+      <div class="bc-marketing-plan-grid">
+        <section class="bc-marketing-plan-card">
+          <h2>🆓 Free plan</h2>
+          <p>
+            Start free with generous monthly bookmark usage and full access to core workflow features.
+          </p>
+          <p>
+            See exact limits and policy details in <a href="/docs/subscriptions/">subscriptions and pricing</a>.
+          </p>
+        </section>
+
+        <section class="bc-marketing-plan-card bc-marketing-plan-card-paid">
+          <h2>💳 Paid plan</h2>
+          <p>
+            Upgrade for unlimited bookmarking and uninterrupted saving when your workflow scales up.
+          </p>
+          <p>
+            ${billingEnabled
+              ? html`Subscribe in minutes, then manage billing anytime from <a href="/account/">account settings</a>.`
+              : html`Paid subscriptions are coming soon. See <a href="/docs/subscriptions/">subscriptions and pricing</a> for details.`
+            }
+          </p>
+        </section>
       </div>
 
       <div class="bc-marketing-feature-grid">
@@ -43,15 +77,15 @@ export const Page = () => {
             <h2>🔖 Bookmark everything</h2>
             <p>
               It all starts with a bookmark.
-              Collect all of the good links and never loose track of something on the web again.
+              Collect all of the good links and never lose track of something on the web again.
               For every action you take on Breadcrum, it starts by saving a bookmark that is available
               on every device and in every browser.
             </p>
 
             <div class="bc-marketing-feature-screenshot">
               <picture>
-                <source srcSet="./static/screenshots/bookmark-edit-dark.png" media="(prefers-color-scheme: dark)" />
-                <img src="./static/screenshots/bookmark-edit-light.png" alt="Screenshot of Breadcrum.net" />
+                <source srcSet="/static/screenshots/bookmark-edit-dark.png" media="(prefers-color-scheme: dark)" />
+                <img src="/static/screenshots/bookmark-edit-light.png" alt="Screenshot of Breadcrum.net" />
               </picture>
             </div>
           </div>
@@ -68,8 +102,8 @@ export const Page = () => {
             </p>
             <div class="bc-marketing-feature-screenshot">
               <picture>
-                <source srcSet="./static/screenshots/apple-podcasts-dark.png" media="(prefers-color-scheme: dark)" />
-                <img src="./static/screenshots/apple-podcasts-light.png" alt="Screenshot of Breadcrum.net" />
+                <source srcSet="/static/screenshots/apple-podcasts-dark.png" media="(prefers-color-scheme: dark)" />
+                <img src="/static/screenshots/apple-podcasts-light.png" alt="Screenshot of Breadcrum.net" />
               </picture>
             </div>
           </div>
@@ -78,7 +112,7 @@ export const Page = () => {
             <h2>🗄️ Readability Archive</h2>
             <p>
               Privately archive a minimal full-text content (aka article or reader mode) extraction of every article you bookmark.
-              Contents are indexed and full text searchable along side your bookmark notes and tags.
+              Contents are indexed and full text searchable alongside your bookmark notes and tags.
               Quit fumbling your hand written note, and just clip out the full contents of the article sent to your browser.
             </p>
           </div>
@@ -86,13 +120,13 @@ export const Page = () => {
           <div class="bc-marketing-feature-block">
             <h2>🏷️ Tags</h2>
             <p>
-              Tag it up like its 2005! Organize bookmarks by tags.
+              Tag it up like it's 2005! Organize bookmarks by tags.
             </p>
 
             <div class="bc-marketing-feature-screenshot">
               <picture>
-                <source srcSet="./static/screenshots/tag-window-dark.png" media="(prefers-color-scheme: dark)" />
-                <img src="./static/screenshots/tag-window-light.png" alt="Screenshot of Breadcrum.net" />
+                <source srcSet="/static/screenshots/tag-window-dark.png" media="(prefers-color-scheme: dark)" />
+                <img src="/static/screenshots/tag-window-light.png" alt="Screenshot of Breadcrum.net" />
               </picture>
             </div>
           </div>
@@ -145,11 +179,11 @@ export const Page = () => {
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>💵 Affordable <div><small>(Coming soon)</small></div></h2>
+            <h2>💳 Subscriptions</h2>
             <p>
-              Affordable pricing that supports open source, independent software development.
-              Pricing will be $20-$50/year.
-              Database data is never deleted.
+              Subscriptions keep Breadcrum sustainable and actively maintained.
+              Paid plans fund ongoing development, fixes, and long-term reliability while keeping a useful free tier available.
+              Compare options in <a href="/docs/subscriptions/">subscriptions and pricing</a>.
             </p>
           </div>
 
@@ -161,7 +195,7 @@ export const Page = () => {
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>📡 Multiple feeds <div><small>(Coming soon)</small></div></h2>
+            <h2>📡 Multiple feeds <small>(Coming soon)</small></h2>
             <p>
               Organize video and audio episodes into separate podcast feeds.
               Create a themed media collage.
@@ -171,14 +205,14 @@ export const Page = () => {
 
             <div class="bc-marketing-feature-screenshot">
               <picture>
-                <source srcSet="./static/screenshots/feed-window-dark.png" media="(prefers-color-scheme: dark)" />
-                <img src="./static/screenshots/feed-window-light.png" alt="Screenshot of Breadcrum.net" />
+                <source srcSet="/static/screenshots/feed-window-dark.png" media="(prefers-color-scheme: dark)" />
+                <img src="/static/screenshots/feed-window-light.png" alt="Screenshot of Breadcrum.net" />
               </picture>
             </div>
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>☁️ Cloud storage <div><small>(Coming soon)</small></div></h2>
+            <h2>☁️ Cloud storage <small>(Coming soon)</small></h2>
             <p>
               Remux audio and video formats into affordable cloud storage sold at cost.
               Upload un-hosted files into your private podcast feeds.
@@ -188,14 +222,14 @@ export const Page = () => {
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>✒️ Markdown notes <div><small>(Coming soon)</small></div></h2>
+            <h2>✒️ Markdown notes <small>(Coming soon)</small></h2>
             <p>
               Rich formatting of bookmark notes with markdown.
             </p>
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>🖨️ Print queue <div><small>(Coming soon)</small></div></h2>
+            <h2>🖨️ Print queue <small>(Coming soon)</small></h2>
             <p>
               Articles piling up in your read it later queue?
               Queue up articles in a consistent visual layout and print them all out as a single
@@ -204,7 +238,7 @@ export const Page = () => {
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>💌 Send to <div><small>(Coming soon)</small></div></h2>
+            <h2>💌 Send to <small>(Coming soon)</small></h2>
             <p>
               Send extracted articles to devices like Kindle or ReMarkable,
               or just email them to a friend.
@@ -212,7 +246,7 @@ export const Page = () => {
           </div>
 
           <div class="bc-marketing-feature-block">
-            <h2>📠 Import/Export <div><small>(Coming soon)</small></div></h2>
+            <h2>📠 Import/Export <small>(Coming soon)</small></h2>
             <p>
               Import your data from your browser or other bookmarking sites, or export what you collected on Breadcrum.
             </p>
