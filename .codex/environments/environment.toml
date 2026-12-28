@@ -1,0 +1,7 @@
+version = 1
+name = "Breadcrum"
+
+[setup]
+script = '''
+sh .codex/setup-worktree.sh
+'''
