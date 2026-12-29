@@ -1,6 +1,6 @@
 begin;
 
--- btree_gin is provisioned separately; this migration does not manage its lifecycle.
+create extension if not exists btree_gin;
 
 drop index bookmarks_tsv_idx;
 drop index archives_tsv_idx;
