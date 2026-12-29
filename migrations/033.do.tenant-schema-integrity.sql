@@ -13,6 +13,7 @@ where bookmarks_tags.bookmark_id = bookmarks.id;
 
 alter table bookmarks_tags alter column owner_id set not null;
 
+-- Prune only the tag from the deleted link instead of sweeping unrelated orphan tags.
 create or replace function prune_tags() returns trigger as $$
 begin
   delete from tags
