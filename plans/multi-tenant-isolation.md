@@ -11,8 +11,8 @@ Tracking issue: [hifiwi-fi/breadcrum.net#960](https://github.com/hifiwi-fi/bread
    A direct database test in `src/resources/tenant-integrity.test.js` verifies cross-tenant foreign-key rejections and scoped tag pruning.
 3. [Pagination indexes (#967)](https://github.com/hifiwi-fi/breadcrum.net/pull/967) adds `(owner_id, created_at desc)` indexes for bookmarks, archives, and episodes in a single migration (`034`).
    These avoid scanning and sorting a tenant's entire library on paginated list queries without changing sort tie-breaks or cursor semantics.
-4. [Full-text search indexes (#968)](https://github.com/hifiwi-fi/breadcrum.net/pull/968) enables the built-in `btree_gin` extension and replaces `bookmarks_tsv_idx`, `archives_tsv_idx`, and `episodes_tsv_idx` with `USING gin (owner_id, tsv)` in a single migration (`035`).
-   Rollback restores the original `gin (tsv)` indexes and drops `btree_gin`.
+4. [Full-text search indexes (#968)](https://github.com/hifiwi-fi/breadcrum.net/pull/968) uses the separately provisioned `btree_gin` extension to replace `bookmarks_tsv_idx`, `archives_tsv_idx`, and `episodes_tsv_idx` with `USING gin (owner_id, tsv)` in a single migration (`035`).
+   Rollback restores the original `gin (tsv)` indexes and leaves `btree_gin` installed because its lifecycle is managed separately.
    These indexes improve potential access paths; they do not enforce tenant isolation.
 
 This stack covers Phase 1 only and has not been deployed.
@@ -107,7 +107,7 @@ Coordinate migration numbering with other pending migrations before merging and 
    - `episodes (owner_id, podcast_feed_id)` referencing `podcast_feeds (owner_id, id) on delete cascade`.
    - `users (id, default_podcast_feed_id)` referencing `podcast_feeds (owner_id, id)`.
 4. Update `prune_tags()` to scope deletion to `OLD.tag_id` and `OLD.owner_id` instead of scanning all tenants.
-5. Enable the standard `btree_gin` extension and replace `bookmarks_tsv_idx`, `archives_tsv_idx`, and `episodes_tsv_idx` with `USING gin (owner_id, tsv)`.
+5. Use the separately provisioned `btree_gin` extension to replace `bookmarks_tsv_idx`, `archives_tsv_idx`, and `episodes_tsv_idx` with `USING gin (owner_id, tsv)`.
 6. Add tenant-leading `(owner_id, created_at desc)` pagination indexes on `bookmarks`, `archives`, and `episodes`.
 7. Scope the `auth_tokens` lookup and last-seen update in `src/plugins/api/jwt.js` to both the token ID and its owner.
 

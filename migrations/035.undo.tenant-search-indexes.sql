@@ -8,6 +8,6 @@ create index bookmarks_tsv_idx on bookmarks using gin (tsv);
 create index archives_tsv_idx on archives using gin (tsv);
 create index episodes_tsv_idx on episodes using gin (tsv);
 
-drop extension if exists btree_gin;
+-- Leave btree_gin installed because its lifecycle is managed separately.
 
 commit;
