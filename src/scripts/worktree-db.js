@@ -70,7 +70,6 @@ async function envStat (path) {
   }
 }
 
-
 /**
  * Create a PostgreSQL clone for a linked worktree or drop its existing clone.
  * Cleanup requires both the worktree's private `.env` marker and the matching PostgreSQL database comment.
