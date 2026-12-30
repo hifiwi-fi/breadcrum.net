@@ -68,6 +68,17 @@ export function loadConfig (role, options = {}) {
     env: false,
     data,
   })
+  if (config.ENV === 'production') {
+    /** @type {Array<'PGBOSS_DATABASE_URL' | 'DATABASE_URL' | 'WORKER_DATABASE_URL'>} */
+    const requiredUrls = ['PGBOSS_DATABASE_URL']
+    if (role !== 'worker') requiredUrls.push('DATABASE_URL')
+    if (role !== 'api') requiredUrls.push('WORKER_DATABASE_URL')
+    for (const key of requiredUrls) {
+      if (!data[key]) {
+        throw new Error(`${key} is required in production`)
+      }
+    }
+  }
   if (config.SHUTDOWN_TIMEOUT_MS <= config.JOB_DRAIN_TIMEOUT_MS) {
     throw new Error('SHUTDOWN_TIMEOUT_MS must exceed JOB_DRAIN_TIMEOUT_MS to allow pool and telemetry cleanup')
   }

@@ -10,6 +10,7 @@ import { schemaForRole } from '#config/env-schema.js'
 import env from '#plugins/shared/env.js'
 import pgboss from '#plugins/shared/pgboss.js'
 import health from '#plugins/shared/health.js'
+import workerPg from '#plugins/worker/pg.js'
 import { telemetryState } from '#lib/telemetry-state.js'
 
 export { options } from '#config/server-options.js'
@@ -66,12 +67,18 @@ export default async function App (fastify, opts) {
   // API onRoute hooks (including circuit-breaker) must see health routes too.
   await fastify.register(health, options)
 
+  // Registered before pgboss so reverse onClose order drains jobs before closing worker pools.
+  if (role !== 'api') {
+    await fastify.register(workerPg, options)
+  }
+
   // Registered after all pools/cache: reverse onClose order drains jobs before dependencies close.
   await fastify.register(pgboss, options)
   if (role !== 'api') {
     await fastify.register(AutoLoad, {
       dir: join(import.meta.dirname, 'plugins/worker'),
       ignorePattern,
+      ignoreFilter: path => ['pg.js'].includes(basename(path)),
       dirNameRoutePrefix: false,
       options,
     })

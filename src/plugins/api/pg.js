@@ -1,21 +1,20 @@
 import fp from 'fastify-plugin'
 
 /**
- * @import { PgClient } from '#resources/types/pg-client.js'
+ * @import { FastifyPluginAsync } from 'fastify'
+ * @import { AppOptions } from '#config/options.js'
  */
 
-/**
- * @typedef {PgClient} PgClientAlias
- */
-
-export { pgEnvSchema } from './pg.env-schema.js'
+export { apiPgEnvSchema } from './pg.env-schema.js'
 
 /**
- * This plugins adds a postgres connection
+ * Register the API tenant PostgreSQL pool (`fastify.pg`).
+ * Only loaded for `api` and `all` roles.
  *
  * @see https://github.com/fastify/fastify-postgres
+ * @type {FastifyPluginAsync<AppOptions>}
  */
-export default fp(async function (fastify, _) {
+const apiPgPlugin = async fastify => {
   fastify.register(import('@fastify/postgres'), {
     connectionString: fastify.config.DATABASE_URL,
     connectionTimeoutMillis: fastify.config.PG_CONNECTION_TIMEOUT_MS,
@@ -24,8 +23,9 @@ export default fp(async function (fastify, _) {
     keepAliveInitialDelayMillis: fastify.config.PG_KEEP_ALIVE_INITIAL_DELAY_MS,
     pipeline: true,
   })
-},
-{
+}
+
+export default fp(apiPgPlugin, {
   name: 'pg',
   dependencies: ['env'],
 })

@@ -8,12 +8,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { loadEnvironment } from '#config/config.js'
+import { ownerDatabaseUrlFromEnv } from '#lib/dev-db-roles.js'
 import { startIntegrationServices } from '#test/integration-fixture.js'
 
 const [, , host, port] = process.argv
 assert.ok(host === '127.0.0.1' && port, 'Expected a loopback server host and port')
 const environment = loadEnvironment()
-const database = new URL(environment['PLAYWRIGHT_DATABASE_URL'] ?? environment['DATABASE_URL'] ?? 'postgres://postgres@localhost/postgres')
+const database = new URL(environment['PLAYWRIGHT_DATABASE_URL'] ?? ownerDatabaseUrlFromEnv(environment, 'postgres').toString())
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(database.hostname), 'Playwright needs a local PostgreSQL server; set PLAYWRIGHT_DATABASE_URL')
 
 const controller = new AbortController()
@@ -63,6 +64,8 @@ try {
       LISTEN_HOST: host,
       PORT: port,
       DATABASE_URL: services.databaseUrl,
+      WORKER_DATABASE_URL: services.workerDatabaseUrl,
+      PGBOSS_DATABASE_URL: services.pgbossDatabaseUrl,
       REDIS_CACHE_URL: services.redisUrl,
       COOKIE_SECRET: randomUUID(),
       JWT_SECRET: randomUUID(),

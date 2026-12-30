@@ -10,6 +10,8 @@ import { startPGBoss } from '#resources/pgboss/start-pgboss.js'
 import { defaultBossOptions, defaultJobExpireInSeconds } from '#resources/pgboss/default-job-options.js'
 import { createProcessorTracker, createQueueLifecycle } from '#resources/pgboss/queue-lifecycle.js'
 
+export { pgbossSharedEnvSchema } from './pgboss.env-schema.js'
+
 /** @type {FastifyPluginAsync<AppOptions>} */
 async function queuePlugin (fastify, opts) {
   /** @type {Record<string, string[]>} */
@@ -24,7 +26,7 @@ async function queuePlugin (fastify, opts) {
     },
     logger: fastify.log,
     pgBossOptions: {
-      connectionString: fastify.config.DATABASE_URL,
+      connectionString: fastify.config.PGBOSS_DATABASE_URL,
       connectionTimeoutMillis: fastify.config.PG_CONNECTION_TIMEOUT_MS,
       // Producers must not run the scheduler or background queue supervision.
       schedule: opts.role !== 'api',
@@ -46,6 +48,6 @@ async function queuePlugin (fastify, opts) {
 }
 
 export default fp(queuePlugin, {
-  dependencies: ['env', 'pg', 'cache', 'otel-metrics'],
+  dependencies: ['env', 'cache', 'otel-metrics'],
   name: 'pgboss',
 })

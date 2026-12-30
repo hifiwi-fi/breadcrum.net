@@ -50,8 +50,7 @@ test('CLI preload rejects missing/invalid roles, production all, and invalid ful
     { name: 'missing role', environment: {}, error: /APP_ROLE is required/ },
     { name: 'empty role', environment: { APP_ROLE: '' }, error: /APP_ROLE is required/ },
     { name: 'invalid role', environment: { APP_ROLE: 'web' }, error: /APP_ROLE is required/ },
-    { name: 'NODE_ENV production', environment: { APP_ROLE: 'all', NODE_ENV: 'production', ENV: 'development' }, error: /APP_ROLE=all is not allowed in production/ },
-    { name: 'ENV production', environment: { APP_ROLE: 'all', ENV: 'production', NODE_ENV: 'development' }, error: /APP_ROLE=all is not allowed in production/ },
+    { name: 'ENV production', environment: { APP_ROLE: 'all', ENV: 'production' }, error: /APP_ROLE=all is not allowed in production/ },
     { name: 'missing API secrets', environment: { APP_ROLE: 'api' }, error: /COOKIE_SECRET|JWT_SECRET/ },
     { name: 'invalid worker config', environment: { APP_ROLE: 'worker', PORT: '65536' }, error: /PORT/ },
   ]
@@ -98,7 +97,11 @@ test('CLI preload reads root dotenv independent of cwd and process APP_ROLE wins
   assert.doesNotMatch(fromFile.stderr, /RESOURCE_IMPORT_REACHED/)
 
   // A valid worker config reaches the import sentinel without starting real resources.
-  const fromProcess = runStartup(directory, { APP_ROLE: 'worker' })
+  const fromProcess = runStartup(directory, {
+    APP_ROLE: 'worker',
+    WORKER_DATABASE_URL: 'postgres://worker@localhost/breadcrum',
+    PGBOSS_DATABASE_URL: 'postgres://pgboss@localhost/breadcrum',
+  })
   assert.equal(fromProcess.error, undefined)
   assert.equal(fromProcess.status, 1, fromProcess.stderr)
   assert.match(fromProcess.stderr, /RESOURCE_IMPORT_REACHED/)

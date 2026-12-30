@@ -40,7 +40,7 @@ async function workerHarness (t, envData) {
   await app.register(fp(async fastify => {
     fastify.decorate('config', config)
   }, { name: 'env' }))
-  await app.register(fp(async () => {}, { name: 'pg' }))
+  await app.register(fp(async () => {}, { name: 'worker-pg' }))
   await app.register(fp(async fastify => {
     fastify.decorate('ytdlpCache', {
       async get () { assert.fail('Activation tests must not read metadata cache') },

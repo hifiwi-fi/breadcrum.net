@@ -4,7 +4,6 @@
 
 export const pgEnvSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   properties: {
-    DATABASE_URL: { type: 'string', default: 'postgres://postgres@localhost/breadcrum' },
     // postgrator-cli uses libpq environment variables instead of DATABASE_URL.
     PGUSER: { type: 'string', default: 'postgres' },
     PGDATABASE: { type: 'string', default: 'breadcrum' },

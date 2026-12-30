@@ -14,7 +14,8 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { Client } from 'pg'
-import { loadConfig } from '#config/config.js'
+import { loadEnvironment } from '#config/config.js'
+import { devRoleUrls, ownerDatabaseUrlFromEnv, provisionDevDatabaseRoles } from '#lib/dev-db-roles.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -74,6 +75,7 @@ export async function startIntegrationServices ({ after, signal }, defaultDataba
     await migrate()
     const unchanged = await client.query('select version from schemaversion order by version')
     assert.deepEqual(unchanged.rows, applied.rows)
+    await provisionDevDatabaseRoles(client, { databaseName })
   } finally {
     await client.end()
   }
@@ -121,7 +123,7 @@ export async function startIntegrationServices ({ after, signal }, defaultDataba
   })
 
   return {
-    databaseUrl: databaseUrlString,
+    ...devRoleUrls(databaseUrlString),
     redisUrl: `redis://127.0.0.1:${address.port}/0`,
     async assertDisconnected () {
       /** @type {QueryResult<{connections: number}>} */
@@ -133,7 +135,7 @@ export async function startIntegrationServices ({ after, signal }, defaultDataba
 
 /** @param {TestContext} t */
 export async function integrationFixture (t) {
-  const services = await startIntegrationServices({ after: callback => t.after(callback), signal: t.signal }, new URL(loadConfig('worker').DATABASE_URL))
+  const services = await startIntegrationServices({ after: callback => t.after(callback), signal: t.signal }, ownerDatabaseUrlFromEnv(loadEnvironment()))
   return {
     ...services,
     assertDisconnected: () => t.waitFor(services.assertDisconnected, { timeout: 2000, interval: 25 }),

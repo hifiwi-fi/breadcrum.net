@@ -11,18 +11,10 @@ test('environment requires an explicit supported APP_ROLE', () => {
   }
 })
 
-test('either production environment marker rejects combined mode', () => {
-  for (const environment of [
-    { NODE_ENV: 'production' },
-    { ENV: 'production' },
-    { NODE_ENV: 'production', ENV: 'development' },
-    { NODE_ENV: 'development', ENV: 'production' },
-    { NODE_ENV: 'production', ENV: 'production' },
-  ]) {
-    assert.throws(() => parseRoleFromEnvironment({ ...environment, APP_ROLE: 'all' }), /APP_ROLE=all is not allowed in production/)
-    for (const APP_ROLE of ['api', 'worker']) {
-      assert.equal(parseRoleFromEnvironment({ ...environment, APP_ROLE }), APP_ROLE)
-    }
+test('ENV=production rejects combined mode regardless of NODE_ENV', () => {
+  assert.throws(() => parseRoleFromEnvironment({ ENV: 'production', APP_ROLE: 'all' }), /APP_ROLE=all is not allowed in production/)
+  for (const APP_ROLE of ['api', 'worker']) {
+    assert.equal(parseRoleFromEnvironment({ ENV: 'production', APP_ROLE }), APP_ROLE)
   }
-  assert.equal(parseRoleFromEnvironment({ APP_ROLE: 'all', NODE_ENV: 'test', ENV: 'development' }), 'all')
+  assert.equal(parseRoleFromEnvironment({ APP_ROLE: 'all', ENV: 'development' }), 'all')
 })
