@@ -72,6 +72,7 @@ export const getSingleAuthTokenQuery = ({
       ip,
       note,
       source,
+      token_prefix,
       protect,
       ${currentJti ? SQL`(jti = ${currentJti}) as is_current` : SQL`false as is_current`}
     FROM auth_tokens

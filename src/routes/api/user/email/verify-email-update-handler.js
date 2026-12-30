@@ -1,3 +1,4 @@
+import { verifyOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyReply } from 'fastify'
  * @import { PgClient } from '#resources/types/pg-client.js'
@@ -25,18 +26,17 @@ export async function verifyEmailUpdateHandler ({
     select id, email, username, email_confirmed, pending_email_update, pending_email_update_token, pending_email_update_token_exp
     from users
     where id = ${userId}
-    fetch first row only;
+    fetch first row only for update;
   `
 
   const results = await client.query(updateVerifyQuery)
   const user = results.rows.pop()
 
-  if (!user.pending_email_update || !user.pending_email_update_token || !user.pending_email_update_token_exp) {
+  if (!user?.pending_email_update || !user.pending_email_update_token || !user.pending_email_update_token_exp) {
     return reply.unprocessableEntity('There is no pending email update')
   }
 
-  if (user.pending_email_update_token !== token ||
-        user.pending_email_update_token === null) {
+  if (!verifyOneTimeToken(token, user.pending_email_update_token)) {
     return reply.forbidden('Invalid email confirmation token, or a token for another user account')
   }
 

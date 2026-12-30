@@ -9,7 +9,11 @@ See the [⚙️ Account page](/account/) to manage auth tokens.
 
 ## Create a token
 
-Go to your [account page](/account/) and create a new auth token. Add a note so you remember where it is used.
+Go to your [account page](/account/) and create a new auth token.
+Add a note so you remember where it is used.
+New keys start with `bc_ak_` and are shown once.
+Copy the full key before closing the form.
+The account page shows its prefix so you can identify the key later.
 
 ## Manage tokens
 

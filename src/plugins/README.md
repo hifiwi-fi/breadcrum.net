@@ -51,4 +51,9 @@ Set a finite `query_wait_timeout` in PgBouncer to cap time spent waiting for a s
 Run Fly release migrations through a direct PostgreSQL connection.
 Where a backfill or concurrent index build needs longer, use a bounded per-connection `PGOPTIONS` override, for example `PGOPTIONS='-c statement_timeout=900000 -c lock_timeout=15000'`.
 Choose a budget from the rehearsal for that release.
-If this stack ships first, renumber any pending migrations below 038 before releasing those branches.
+If this stack ships first, renumber any pending migrations below 039 before releasing those branches.
+
+## Hashed API keys and one-time account tokens
+
+Migration 038 adds `token_hash` and `token_prefix` columns plus a partial unique index on `auth_tokens`, and hashes any remaining plaintext one-time account tokens in place inside the same transaction.
+New API keys are issued as opaque `bc_ak_` bearer tokens with only their SHA-256 digest stored, while existing API JWTs continue validating via `jti`.

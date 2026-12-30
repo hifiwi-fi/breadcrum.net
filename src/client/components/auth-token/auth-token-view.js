@@ -60,6 +60,7 @@ export const AuthTokenView = ({
           <div class="bc-auth-token-source">
             Source: <span class="bc-auth-token-source-value">${t.source}</span>
           </div>
+          ${t.token_prefix ? html`<code>${t.token_prefix}…</code>` : null}
           <span class="bc-auth-token-label">jti:</span>
           <code class="bc-auth-token-jti-value">${t.jti}</code>
         </div>
