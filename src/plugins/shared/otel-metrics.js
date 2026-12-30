@@ -19,6 +19,22 @@ export default fp(async function (fastify, _) {
       description: 'The number of times bookmarks are created',
     }),
 
+    bookmarkImportStartedCounter: meter.createCounter('breadcrum_bookmark_import_started_total', {
+      description: 'Bookmark imports that began processing',
+    }),
+
+    bookmarkImportCompletedCounter: meter.createCounter('breadcrum_bookmark_import_completed_total', {
+      description: 'Bookmark imports that completed processing',
+    }),
+
+    bookmarkImportFailedCounter: meter.createCounter('breadcrum_bookmark_import_failed_total', {
+      description: 'Bookmark imports that exhausted their attempts',
+    }),
+
+    bookmarksImportedCounter: meter.createCounter('breadcrum_bookmarks_imported_total', {
+      description: 'Bookmarks created or updated by committed import chunks',
+    }),
+
     bookmarkDeleteCounter: meter.createCounter('breadcrum_bookmark_deleted_total', {
       description: 'The number of times bookmarks are deleted',
     }),

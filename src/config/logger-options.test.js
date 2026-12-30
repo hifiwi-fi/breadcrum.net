@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Writable } from 'node:stream'
+import Fastify from 'fastify'
+import multipart from '#plugins/api/multipart.js'
 import { createLoggerOptions } from './logger-options.js'
 
 test('createLoggerOptions returns valid logger configuration', () => {
@@ -49,6 +52,41 @@ test('redacts sensitive URL data while preserving YouTube video IDs', () => {
     censor('Unable to reach [http://[::1]/status?token=secret], retrying.'),
     'Unable to reach [http://[::1]/status], retrying.'
   )
+})
+
+test('multipart trace logs redact authorization and cookies', async t => {
+  let log = ''
+  const stream = new Writable({
+    write (chunk, _encoding, callback) {
+      log += String(chunk)
+      callback()
+    },
+  })
+  const app = Fastify({ logger: { ...createLoggerOptions({ serviceName: 'test-service', level: 'trace' }), stream } })
+  t.after(() => app.close())
+  await app.register(multipart)
+  app.post('/', async (request, reply) => {
+    for await (const part of request.parts()) {
+      if (part.type === 'file') await part.toBuffer()
+    }
+    return reply.code(204).send()
+  })
+  const form = new FormData()
+  form.set('file', new Blob(['[]']), 'bookmarks.json')
+  const body = new Response(form)
+  const contentType = body.headers.get('content-type')
+  assert.ok(contentType)
+  const response = await app.inject({
+    method: 'POST',
+    url: '/',
+    payload: Buffer.from(await body.arrayBuffer()),
+    headers: { 'content-type': contentType, authorization: 'Bearer test-bearer-token', cookie: 'auth=test-cookie-value' },
+  })
+  assert.equal(response.statusCode, 204)
+  const trace = log.split('\n').find(line => line.includes('Providing options to busboy'))
+  assert.ok(trace, 'multipart emitted a parser trace')
+  assert.equal(JSON.parse(trace).busboyOptions.headers, '[Redacted]')
+  assert.doesNotMatch(log, /test-bearer-token|test-cookie-value/)
 })
 
 test('mixin returns correct service name', () => {

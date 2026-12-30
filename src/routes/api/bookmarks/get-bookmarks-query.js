@@ -7,12 +7,19 @@
 import SQL from '@nearform/sql'
 
 /**
+ * @typedef {{ createdAt: string, title: string | null, url: string, id: string }} BookmarkCursor
+ * @typedef {TypeBookmarkRead & { cursor_created_at: string }} BookmarkPageRow
+ */
+
+/**
  * @typedef {object} GetBookmarksQueryParams
  * @property {string} ownerId - ID of the owner (required).
  * @property {string} [tag] - Tag associated with the bookmarks.
  * @property {string} [bookmarkId] - Specific ID of the bookmark.
  * @property {string} [before] - Date string to get bookmarks before this date.
  * @property {string} [after] - Date string to get bookmarks after this date.
+ * @property {BookmarkCursor} [beforeCursor] - Issued sort key for an older page.
+ * @property {BookmarkCursor} [afterCursor] - Issued sort key for a newer page.
  * @property {string} [url] - URL of the bookmark.
  * @property {boolean} [sensitive=false] - If true, includes sensitive bookmarks.
  * @property {boolean} [starred] - If true, includes only starred bookmarks.
@@ -33,7 +40,7 @@ import SQL from '@nearform/sql'
  *
  * @function getBookmarks
  * @param {GetBookmarksParams} getBookmarksParams - Parameters to shape the query.
- * @returns {Promise<TypeBookmarkRead[]>} An array of bookmark objects.
+ * @returns {Promise<BookmarkPageRow[]>} An array of bookmarks with exact cursor timestamps.
  */
 export async function getBookmarks (getBookmarksParams) {
   const { fastify, pg, ...getBookmarksQueryParams } = getBookmarksParams
@@ -41,7 +48,7 @@ export async function getBookmarks (getBookmarksParams) {
   const query = getBookmarksQuery(getBookmarksQueryParams)
 
   const results = await client.query(query)
-  /** @type {TypeBookmarkRead[]} */
+  /** @type {BookmarkPageRow[]} */
   const bookmarks = results.rows
   return bookmarks
 }
@@ -54,7 +61,9 @@ export async function getBookmarks (getBookmarksParams) {
  * @returns {Promise<TypeBookmarkRead | undefined >} A bookmark object or null if not found.
  */
 export async function getBookmark (getBookmarksParams) {
-  const bookmark = (await getBookmarks(getBookmarksParams))[0]
+  const row = (await getBookmarks(getBookmarksParams))[0]
+  if (!row) return undefined
+  const { cursor_created_at: _cursorCreatedAt, ...bookmark } = row
   return bookmark
 }
 
@@ -73,6 +82,8 @@ export const getBookmarksQuery = ({
   bookmarkId,
   before,
   after,
+  beforeCursor,
+  afterCursor,
   url,
   sensitive,
   starred,
@@ -93,14 +104,14 @@ export const getBookmarksQuery = ({
             : SQL``}
           where bm.owner_id = ${ownerId}
           ${bookmarkId ? SQL`and bm.id = ${bookmarkId}` : SQL``}
-          ${before ? SQL`and bm.created_at < ${before}` : SQL``}
-          ${after ? SQL`and bm.created_at >= ${after}` : SQL``}
+          ${beforeCursor ? bookmarkCursor(beforeCursor, false) : before ? SQL`and bm.created_at < ${before}` : SQL``}
+          ${afterCursor ? bookmarkCursor(afterCursor, true) : after ? SQL`and bm.created_at >= ${after}` : SQL``}
           ${url ? SQL`and url = ${url}` : SQL``}
           ${!sensitive ? SQL`and sensitive = false` : SQL``}
           ${starred ? SQL`and starred = true` : SQL``}
           ${toread ? SQL`and toread = true` : SQL``}
           ${tag ? SQL`and t.name = ${tag} and t.owner_id = ${ownerId}` : SQL``}
-          order by ${after
+          order by ${after || afterCursor
             ? SQL`bm.created_at asc, bm.title asc, bm.url asc`
             : SQL`bm.created_at desc, bm.title desc, bm.url desc`
           }
@@ -121,6 +132,7 @@ export const getBookmarksQuery = ({
           b.title,
           b.note,
           b.created_at,
+          to_json(b.created_at) #>> '{}' as cursor_created_at,
           b.updated_at,
           b.done,
           b.toread,
@@ -142,6 +154,16 @@ export const getBookmarksQuery = ({
       `
 
   return boomkmarksQuery
+}
+
+/** @param {BookmarkCursor} cursor @param {boolean} newer */
+function bookmarkCursor ({ createdAt, title, url, id }, newer) {
+  // Match DESC NULLS FIRST. URL is unique within an owner, so ID is only
+  // used to prevent the anchor itself from reappearing after a sort-key edit.
+  return SQL`and bm.id <> ${id}
+    and (bm.created_at, bm.title is null, coalesce(bm.title, ''), bm.url)
+      ${newer ? SQL`>` : SQL`<`}
+      (${createdAt}::timestamptz, ${title === null}::boolean, ${title ?? ''}::text, ${url}::text)`
 }
 
 /**

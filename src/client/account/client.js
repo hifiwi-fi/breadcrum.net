@@ -41,6 +41,7 @@ export const Page = () => {
 
   return html`
     <div>
+      ${user && !user.disabled ? html`<p><a href="/bookmarks/import/">Import bookmarks</a></p>` : null}
       <dl>
         <${DisabledField} user=${user} />
         <${UsernameField}

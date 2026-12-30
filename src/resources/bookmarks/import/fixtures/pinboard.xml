@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<posts user="synthetic">
+  <post href="https://example.com/article?b=2&amp;utm_source=export&amp;a=1" description="Bread &amp; butter’s guide" extended="Read the &lt;intro&gt; &amp; notes." time="2026-01-01T00:00:00Z" shared="no" toread="yes" tag="Rust rust via:popular 🍞" />
+  <post href="https://example.org/" time="2026-01-01T00:00:01Z" tag="toread" />
+  <post href="https://example.net/" description="Undated" />
+</posts>

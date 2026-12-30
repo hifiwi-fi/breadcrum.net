@@ -4,6 +4,7 @@ import fp from 'fastify-plugin'
 import { createResolveEpisodeQ } from '#resources/episodes/resolve-episode-queue.js'
 import { createResolveArchiveQ } from '#resources/archives/resolve-archive-queue.js'
 import { createResolveBookmarkQ } from '#resources/bookmarks/resolve-bookmark-queue.js'
+import { createImportBookmarksQ } from '#resources/bookmarks/import/import-bookmarks-queue.js'
 import { createCleanupAuthTokensQ } from '#resources/auth-tokens/cleanup-auth-tokens-queue.js'
 import { createCleanupStaleResolutionsQ } from '#resources/stale-resolutions/cleanup-stale-resolutions-queue.js'
 import { startPGBoss } from '#resources/pgboss/start-pgboss.js'
@@ -32,16 +33,19 @@ async function queuePlugin (fastify, opts) {
     },
   })
 
-  const queues = {
+  const defaultExpiryQueues = {
     resolveEpisodeQ: await createResolveEpisodeQ({ boss }),
     resolveArchiveQ: await createResolveArchiveQ({ boss }),
     resolveBookmarkQ: await createResolveBookmarkQ({ boss }),
     cleanupAuthTokensQ: await createCleanupAuthTokensQ({ boss }),
     cleanupStaleResolutionsQ: await createCleanupStaleResolutionsQ({ boss }),
   }
-  await Promise.all(Object.values(queues).map(queue =>
+  await Promise.all(Object.values(defaultExpiryQueues).map(queue =>
     boss.updateQueue(queue.name, { expireInSeconds: defaultJobExpireInSeconds })
   ))
+  const importBookmarksQ = await createImportBookmarksQ({ boss })
+  const queues = { ...defaultExpiryQueues, importBookmarksQ }
+  fastify.decorate('importBookmarksQ', importBookmarksQ)
   fastify.decorate('pgboss', { boss, config: defaultBossOptions, queues, workers, track: processors.track })
 }
 

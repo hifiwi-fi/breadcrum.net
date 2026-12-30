@@ -1,0 +1,49 @@
+.bc-bookmark-import fieldset,
+.bc-bookmark-import section {
+  margin-block: 1rem;
+  min-inline-size: 0;
+}
+
+.bc-import-drop {
+  border: 2px dashed currentColor;
+  border-radius: 0.5rem;
+  padding: 1rem;
+}
+
+.bc-import-drop-active {
+  border-style: solid;
+}
+
+.bc-import-drop input,
+.bc-bookmark-import progress {
+  max-inline-size: 100%;
+}
+
+.bc-import-options {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.bc-import-table {
+  overflow-x: auto;
+}
+
+.bc-import-table table {
+  width: 100%;
+}
+
+.bc-bookmark-import dd,
+.bc-bookmark-import li,
+.bc-import-table td,
+.bc-import-drop p {
+  overflow-wrap: anywhere;
+}
+
+.bc-import-progress {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.bc-import-history li {
+  margin-block: 0.5rem;
+}

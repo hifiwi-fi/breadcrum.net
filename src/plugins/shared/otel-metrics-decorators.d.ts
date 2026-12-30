@@ -8,6 +8,10 @@ declare module 'fastify' {
 
       // Bookmark metrics
       bookmarkCreatedCounter: Counter;
+      bookmarkImportStartedCounter: Counter;
+      bookmarkImportCompletedCounter: Counter;
+      bookmarkImportFailedCounter: Counter;
+      bookmarksImportedCounter: Counter;
       bookmarkDeleteCounter: Counter;
       bookmarkEditCounter: Counter;
 

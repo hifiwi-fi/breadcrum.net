@@ -38,6 +38,21 @@ The bookmarklet always sends client-extracted metadata (title, summary, tags) an
    - Check "create new episode" and choose a medium to turn media into a podcast episode.
 4. Submit to save. On desktop, <kbd>⌘</kbd>+<kbd>↵</kbd> submits. Bookmarklet saves close the popup automatically.
 
+## Import bookmarks
+
+Open [Import bookmarks](/bookmarks/import/) and choose a UTF-8 Pinboard JSON, Pinboard/Delicious XML, or browser bookmark HTML export.
+Preview the file to check what will be imported, which URLs you already have, and which rows could not be read.
+Uploads can contain up to 25,000 rows and be up to 15 MiB.
+
+Existing bookmarks are skipped by default.
+You can choose to merge their tags or update their fields and merge tags, without changing their original save dates or starred status.
+An import does not clear an existing sensitive flag or change the spelling of existing tags.
+New bookmarks keep the export’s save dates when available, as well as notes, tags, and read-later flags.
+If you want private bookmarks to be marked sensitive, enable that option in the preview form.
+
+Imports run in the background without fetching pages or creating archives or episodes.
+You can leave the page and return to Recent Imports to check the result.
+
 ## Edit a bookmark
 
 From [/bookmarks](/bookmarks/) or a bookmark detail page, click Edit. You can update all fields, toggle flags, adjust tags, add archive URLs, or trigger a new archive/episode from an existing bookmark.

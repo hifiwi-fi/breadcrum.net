@@ -18,3 +18,4 @@ data/geoip
 # Keep pre-consolidation local caches ignored until users relocate them.
 packages/web/data/geoip/
 .claude/
+example-import
