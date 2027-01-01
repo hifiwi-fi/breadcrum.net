@@ -7,6 +7,12 @@ settings:
 packageExtensionsChecksum: sha256-BB8lJ1cuuI+V6WIk1yUT0aLCHA23N4qdCBWVumCWJiI=
 
 patchedDependencies:
+  fastify-cli@8.0.4:
+    hash: 0fc8130ee8e173c0d78b3b82f00ff66a9c7e09df1a8921ab80fb4bc8ed2840ab
+    path: patches/fastify-cli@8.0.4.patch
+  fastify@5.12.10:
+    hash: 739094f960aa2217e9d46fc4bc5ca5353f07a3e2bcdc0a9e0953ab0656eb1c27
+    path: patches/fastify@5.12.10.patch
   giscus@1.6.0:
     hash: 73dec956ff02928aa00fad03a3dec2fead661753ace1585c7736da5579a11c8d
     path: patches/giscus@1.6.0.patch
@@ -137,10 +143,10 @@ importers:
         version: 1.1.0
       fastify:
         specifier: ^5.12.8
-        version: 5.12.10
+        version: 5.12.10(patch_hash=739094f960aa2217e9d46fc4bc5ca5353f07a3e2bcdc0a9e0953ab0656eb1c27)
       fastify-cli:
         specifier: ^8.0.3
-        version: 8.0.4
+        version: 8.0.4(patch_hash=0fc8130ee8e173c0d78b3b82f00ff66a9c7e09df1a8921ab80fb4bc8ed2840ab)
       fastify-healthcheck:
         specifier: ^5.1.0
         version: 5.1.0
@@ -4095,7 +4101,7 @@ snapshots:
       '@fastify/static': 11.0.0
       argsclopts: 1.1.1
       chokidar: 6.0.1
-      fastify: 5.12.10
+      fastify: 5.12.10(patch_hash=739094f960aa2217e9d46fc4bc5ca5353f07a3e2bcdc0a9e0953ab0656eb1c27)
       fastify-fragtml: 0.0.3
       fragtml: 0.0.9
       htmx.org: 4.0.2
@@ -5954,14 +5960,14 @@ snapshots:
     dependencies:
       reusify: 1.1.0
 
-  fastify-cli@8.0.4:
+  fastify-cli@8.0.4(patch_hash=0fc8130ee8e173c0d78b3b82f00ff66a9c7e09df1a8921ab80fb4bc8ed2840ab):
     dependencies:
       '@fastify/deepmerge': 3.2.4
       chalk: 6.0.1
       chokidar: 6.0.1
       close-with-grace: 2.5.0
       commist: 3.2.0
-      fastify: 5.12.10
+      fastify: 5.12.10(patch_hash=739094f960aa2217e9d46fc4bc5ca5353f07a3e2bcdc0a9e0953ab0656eb1c27)
       fastify-plugin: 6.0.1
       generify: 4.2.0
       help-me: 5.0.0
@@ -5988,7 +5994,7 @@ snapshots:
       fastify-plugin: 6.0.1
       useragent: 2.3.0
 
-  fastify@5.12.10:
+  fastify@5.12.10(patch_hash=739094f960aa2217e9d46fc4bc5ca5353f07a3e2bcdc0a9e0953ab0656eb1c27):
     dependencies:
       '@fastify/ajv-compiler': 4.0.9
       '@fastify/error': 4.3.0
