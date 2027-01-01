@@ -14,5 +14,6 @@
   ],
   "project": ["src/**/*.{js,cjs,ts}"],
   "ignoreDependencies": ["highlight.js", "mine.css"],
-  "ignoreBinaries": ["redis-server"]
+  "ignoreBinaries": ["redis-server"],
+  "ignoreUnresolved": ["./src/otel.js", "./watch-observer.js"]
 }

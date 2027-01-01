@@ -21,6 +21,8 @@ peerDependencyRules:
     typescript: '7'
 
 patchedDependencies:
+  fastify@5.12.10: patches/fastify@5.12.10.patch
+  fastify-cli@8.0.4: patches/fastify-cli@8.0.4.patch
   giscus@1.6.0: patches/giscus@1.6.0.patch
 
 allowBuilds:
