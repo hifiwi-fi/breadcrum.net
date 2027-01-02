@@ -8,6 +8,7 @@ declare module 'fastify' {
       subject: string;
       text: string;
       includeUnsubscribe?: boolean;
+      sensitive?: boolean;
     }) => Promise<SentMessageInfo | undefined>;
   }
 }

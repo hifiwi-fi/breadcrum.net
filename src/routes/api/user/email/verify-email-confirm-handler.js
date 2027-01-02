@@ -1,3 +1,4 @@
+import { verifyOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyReply } from 'fastify'
  * @import { PgClient } from '#resources/types/pg-client.js'
@@ -24,22 +25,23 @@ export async function verifyEmailConfirmHandler ({
     select id, email, username, email_confirmed, email_verify_token, email_verify_token_exp
     from users
     where id = ${userId}
-    fetch first row only;
+    fetch first row only for update;
   `
 
   const results = await client.query(verifyQuery)
   const user = results.rows.pop()
 
+  if (!user) return reply.forbidden('Invalid email confirmation token')
+
   if (user.email_confirmed) {
     return reply.unprocessableEntity('Email is already confirmed')
   }
 
-  if (user.email_verify_token !== token ||
-        user.email_verify_token === null) {
+  if (!verifyOneTimeToken(token, user.email_verify_token)) {
     return reply.forbidden('Invalid email confirmation token, or a token for another user account.')
   }
 
-  if (now > user.email_verify_token_exp) {
+  if (!user.email_verify_token_exp || now > user.email_verify_token_exp) {
     return reply.forbidden('Expired email confirmation token')
   }
 

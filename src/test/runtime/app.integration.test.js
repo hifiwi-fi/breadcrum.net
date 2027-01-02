@@ -392,7 +392,10 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
     { role: 'all', environment: 'development', apiStatus: 401, consumers: true },
   ])) {
     await t.test(`CLI starts APP_ROLE=${role} in ${environment} without role flags and shuts down cleanly`, { timeout: 30000 }, async t => {
-      const config = loadConfig(role, { ...isolated, envData: { ...common, ENV: environment } })
+      const smtp = environment === 'production' && role !== 'worker'
+        ? { EMAIL_SENDING: true, SMTP_HOST: '127.0.0.1', SMTP_PORT: 465, SMTP_SECURE: true, SMTP_USER: 'test', SMTP_PASS: 'test' }
+        : {}
+      const config = loadConfig(role, { ...isolated, envData: { ...common, ...smtp, ENV: environment } })
       const child = spawn(process.execPath, [...cliStartArgs, 'src/app.js'], {
         cwd: directory,
         env: { ...subprocessEnvironment(config), NODE_ENV: environment },
@@ -535,7 +538,19 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
     const address = /** @type {AddressInfo} */ (occupied.address())
     const config = loadConfig('api', {
       ...isolated,
-      envData: { ...common, ENV: 'production', PORT: address.port, METRICS: 1, METRICS_PORT: address.port },
+      envData: {
+        ...common,
+        ENV: 'production',
+        EMAIL_SENDING: true,
+        SMTP_HOST: '127.0.0.1',
+        SMTP_PORT: 465,
+        SMTP_SECURE: true,
+        SMTP_USER: 'test',
+        SMTP_PASS: 'test',
+        PORT: address.port,
+        METRICS: 1,
+        METRICS_PORT: address.port,
+      },
     })
     for (const { mode, patterns } of [
       { mode: 'routes', patterns: [/health \(GET, HEAD\)/, /bookmarks \(GET, HEAD, PUT\)/, /user \(GET, HEAD, PUT\)/] },
