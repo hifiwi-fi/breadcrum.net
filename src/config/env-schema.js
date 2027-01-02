@@ -5,6 +5,7 @@
  * @typedef {Omit<ApiConfig, 'COOKIE_SECRET' | 'JWT_SECRET'> & Partial<Pick<ApiConfig, 'COOKIE_SECRET' | 'JWT_SECRET'>>} RuntimeConfig
  */
 import { mergeEnvSchemas } from './merge-env-schemas.js'
+import { apiPgEnvSchema } from '#plugins/api/pg.env-schema.js'
 import { authEnvSchema } from '#plugins/api/auth.env-schema.js'
 import { cookieEnvSchema } from '#plugins/api/cookie.env-schema.js'
 import { emailEnvSchema } from '#plugins/api/email.env-schema.js'
@@ -16,20 +17,23 @@ import { swaggerEnvSchema } from '#plugins/api/swagger.env-schema.js'
 import { ytDlpEnvSchema } from '#plugins/api/yt-dlp.env-schema.js'
 import { otelMetricsEnvSchema } from '#plugins/shared/otel-metrics.env-schema.js'
 import { pgEnvSchema } from '#plugins/shared/pg.env-schema.js'
+import { pgbossSharedEnvSchema } from '#plugins/shared/pgboss.env-schema.js'
 import { redisEnvSchema } from '#plugins/shared/redis.env-schema.js'
 import { sentryEnvSchema } from '#plugins/shared/sentry.env-schema.js'
+import { workerPgEnvSchema } from '#plugins/worker/pg.env-schema.js'
 import { pgbossEnvSchema } from '#plugins/worker/pgboss.env-schema.js'
 import { roleDefaults } from './role.js'
 
 const common = mergeEnvSchemas(/** @type {const} */ ([
   pgEnvSchema,
+  pgbossSharedEnvSchema,
   redisEnvSchema,
   otelMetricsEnvSchema,
   sentryEnvSchema,
   ytDlpEnvSchema,
-  pgbossEnvSchema,
 ]))
 const api = mergeEnvSchemas(/** @type {const} */ ([
+  apiPgEnvSchema,
   authEnvSchema,
   cookieEnvSchema,
   emailEnvSchema,
@@ -39,12 +43,16 @@ const api = mergeEnvSchemas(/** @type {const} */ ([
   rateLimitEnvSchema,
   swaggerEnvSchema,
 ]))
+const worker = mergeEnvSchemas(/** @type {const} */ ([
+  workerPgEnvSchema,
+  pgbossEnvSchema,
+]))
 
 export const envSchema = /** @type {const} @satisfies {JSONSchema} */ ({
   type: 'object',
   $id: 'schema:dotenv',
   additionalProperties: false,
-  required: ['APP_ROLE', ...common.required, ...api.required],
+  required: ['APP_ROLE', ...common.required, ...api.required, ...worker.required],
   properties: {
     APP_ROLE: { type: 'string', enum: ['api', 'worker', 'all'] },
     ENV: { type: 'string', default: 'development' },
@@ -60,15 +68,21 @@ export const envSchema = /** @type {const} @satisfies {JSONSchema} */ ({
     SENTRY_ENVIRONMENT: { type: 'string' },
     ...common.properties,
     ...api.properties,
+    ...worker.properties,
   },
 })
 
 /** @param {Role} role */
 export function schemaForRole (role) {
   const defaults = roleDefaults(role)
+  const required = role === 'worker'
+    ? ['APP_ROLE', ...common.required, ...worker.required]
+    : role === 'api'
+      ? ['APP_ROLE', ...common.required, ...api.required]
+      : envSchema.required
   return {
     ...envSchema,
-    required: role === 'worker' ? ['APP_ROLE', ...common.required] : envSchema.required,
+    required,
     properties: {
       ...envSchema.properties,
       OTEL_SERVICE_NAME: { ...envSchema.properties.OTEL_SERVICE_NAME, default: defaults.OTEL_SERVICE_NAME },

@@ -56,25 +56,42 @@ test('explicit factory roles override stray environment and envData roles withou
   assert.deepEqual({ ...process.env }, before)
 })
 
-test('runtime and explicit config reject all for either production marker before validating API secrets', () => {
-  for (const environment of [
-    { NODE_ENV: 'production' },
-    { ENV: 'production' },
-    { NODE_ENV: 'production', ENV: 'development' },
-    { NODE_ENV: 'development', ENV: 'production' },
-  ]) {
-    const processEnv = { ...environment, APP_ROLE: 'all' }
-    assert.throws(() => loadRuntimeConfig({ dotEnvPath: false, processEnv }), /APP_ROLE=all is not allowed in production/)
-    assert.throws(() => loadConfig('all', { dotEnvPath: false, processEnv }), /APP_ROLE=all is not allowed in production/)
-    for (const role of /** @type {const} */ (['api', 'worker'])) {
-      const config = loadRuntimeConfig({
-        dotEnvPath: false,
-        processEnv: { ...environment, APP_ROLE: role, COOKIE_SECRET: 'test-cookie', JWT_SECRET: 'test-jwt' },
-      })
-      assert.equal(config.APP_ROLE, role)
-    }
+test('runtime and explicit config reject all in production and require explicit role database URLs', () => {
+  const environment = { ENV: 'production' }
+  const processEnv = { ...environment, APP_ROLE: 'all' }
+  assert.throws(() => loadRuntimeConfig({ dotEnvPath: false, processEnv }), /APP_ROLE=all is not allowed in production/)
+  assert.throws(() => loadConfig('all', { dotEnvPath: false, processEnv }), /APP_ROLE=all is not allowed in production/)
+  for (const role of /** @type {const} */ (['api', 'worker'])) {
+    assert.throws(() => loadRuntimeConfig({
+      dotEnvPath: false,
+      processEnv: { ...environment, APP_ROLE: role, COOKIE_SECRET: 'test-cookie', JWT_SECRET: 'test-jwt' },
+    }), /PGBOSS_DATABASE_URL is required in production/)
+    const roleUrls = role === 'api'
+      ? { DATABASE_URL: 'postgres://app@localhost/breadcrum', PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum' }
+      : { WORKER_DATABASE_URL: 'postgres://worker@localhost/breadcrum', PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum' }
+    const config = loadRuntimeConfig({
+      dotEnvPath: false,
+      processEnv: { ...environment, APP_ROLE: role, COOKIE_SECRET: 'test-cookie', JWT_SECRET: 'test-jwt', ...roleUrls },
+    })
+    assert.equal(config.APP_ROLE, role)
+    assert.throws(() => loadRuntimeConfig({
+      dotEnvPath: false,
+      processEnv: {
+        ...environment,
+        APP_ROLE: role,
+        COOKIE_SECRET: 'test-cookie',
+        JWT_SECRET: 'test-jwt',
+        PGBOSS_DATABASE_URL: 'postgres://boss@localhost/breadcrum',
+      },
+    }), role === 'api' ? /DATABASE_URL is required in production/ : /WORKER_DATABASE_URL is required in production/)
   }
   assert.throws(() => loadConfig('all', { ...isolated, envData: { ENV: 'production' } }), /APP_ROLE=all is not allowed in production/)
+  // NODE_ENV alone must not trigger production behavior.
+  const nodeEnvOnly = loadRuntimeConfig({
+    dotEnvPath: false,
+    processEnv: { APP_ROLE: 'all', NODE_ENV: 'production', COOKIE_SECRET: 'test-cookie', JWT_SECRET: 'test-jwt' },
+  })
+  assert.equal(nodeEnvOnly.APP_ROLE, 'all')
 })
 
 test('log level defaults to info and validates Pino levels before startup', () => {
@@ -132,9 +149,9 @@ test('runtime uses dotenv role and config together, with process environment tak
   assert.equal(fromProcess.PORT, 8081)
   assert.equal(fromProcess.METRICS_PORT, 9091)
   assert.throws(() => loadRuntimeConfig({ dotEnvPath, processEnv: { APP_ROLE: '' } }), /APP_ROLE/)
-  assert.throws(() => loadRuntimeConfig({ dotEnvPath, processEnv: { APP_ROLE: 'all', NODE_ENV: 'production' } }), /not allowed in production/)
+  assert.throws(() => loadRuntimeConfig({ dotEnvPath, processEnv: { APP_ROLE: 'all', ENV: 'production' } }), /not allowed in production/)
   await writeFile(dotEnvPath, 'APP_ROLE=all\nENV=production\n')
-  assert.throws(() => loadRuntimeConfig({ dotEnvPath, processEnv: { NODE_ENV: 'development' } }), /not allowed in production/)
+  assert.throws(() => loadRuntimeConfig({ dotEnvPath, processEnv: {} }), /not allowed in production/)
   assert.deepEqual({ ...process.env }, before)
 })
 

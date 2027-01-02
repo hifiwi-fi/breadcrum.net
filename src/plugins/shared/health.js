@@ -8,6 +8,6 @@ import fp from 'fastify-plugin'
 export default fp(async function (fastify) {
   fastify.register(import('fastify-healthcheck'), { logLevel: 'silent' })
 }, {
-  dependencies: ['env', 'pg'],
+  dependencies: ['env'],
   name: 'health',
 })

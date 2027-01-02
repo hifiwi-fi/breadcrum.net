@@ -44,6 +44,8 @@ test('unified role application integration', { timeout: 120000 }, async t => {
   const fixture = await integrationFixture(t)
   const common = /** @satisfies {Partial<RuntimeConfig>} */ ({
     DATABASE_URL: fixture.databaseUrl,
+    WORKER_DATABASE_URL: fixture.workerDatabaseUrl,
+    PGBOSS_DATABASE_URL: fixture.pgbossDatabaseUrl,
     REDIS_CACHE_URL: fixture.redisUrl,
     METRICS: 0,
   })
@@ -68,6 +70,8 @@ test('unified role application integration', { timeout: 120000 }, async t => {
     assert.equal((await app.inject('/api/user')).statusCode, 404)
     assert.equal((await app.inject('/')).statusCode, 404)
     assert.equal(app.hasDecorator('jwt'), false)
+    assert.equal(app.hasDecorator('pg'), false)
+    assert.equal(app.hasDecorator('workerPg'), true)
     assert.equal(app.hasReplyDecorator('sendFile'), false)
     assert.equal(Object.keys(app.pgboss.workers).length, 5)
     await app.close()
@@ -80,6 +84,8 @@ test('unified role application integration', { timeout: 120000 }, async t => {
     t.after(() => app.close())
     assert.equal((await app.inject('/health')).statusCode, 200)
     assert.equal((await app.inject('/api/user')).statusCode, 401)
+    assert.equal(app.hasDecorator('pg'), true)
+    assert.equal(app.hasDecorator('workerPg'), false)
     assert.deepEqual(app.pgboss.workers, {})
     assert.deepEqual(app.pgboss.boss.getWipData({ includeInternal: true }), [])
     await app.close()
@@ -324,7 +330,7 @@ test('unified role application integration', { timeout: 120000 }, async t => {
       await release.promise
       try {
         /** @type {QueryResult<{alive: number}>} */
-        const database = await app.pg.query('select 1 as alive')
+        const database = await app.workerPg.query('select 1 as alive')
         outcome.resolve({
           database: database.rows[0]?.alive,
           cache: await cache.ping(),
@@ -363,6 +369,8 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
   const isolated = /** @type {const} */ ({ dotEnvPath: false, processEnv: {} })
   const common = /** @satisfies {Partial<RuntimeConfig>} */ ({
     DATABASE_URL: fixture.databaseUrl,
+    WORKER_DATABASE_URL: fixture.workerDatabaseUrl,
+    PGBOSS_DATABASE_URL: fixture.pgbossDatabaseUrl,
     REDIS_CACHE_URL: fixture.redisUrl,
     COOKIE_SECRET: 'runtime-entrypoint-cookie-secret',
     JWT_SECRET: 'runtime-entrypoint-jwt-secret',
@@ -567,6 +575,8 @@ test('environment-selected runtime entrypoints integration', { timeout: 120000 }
           ...common,
           ENV: 'development',
           DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
+          WORKER_DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
+          PGBOSS_DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${address.port}/must_not_connect`,
           REDIS_CACHE_URL: `redis://127.0.0.1:${address.port}/0`,
         },
       })

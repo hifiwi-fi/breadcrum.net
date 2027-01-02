@@ -14,7 +14,7 @@ test('archive failures persist a public message and retain the original error fo
   const query = t.mock.fn(async (/** @type {SqlStatement} */ _query) => ({ rows: [{ id: 'archive' }] }))
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({ info () {}, error }) },
-    pg: { query },
+    workerPg: { query },
     otel: {
       archiveProcessingSeconds: { record () {} },
       archiveJobFailedCounter: { add () {} },

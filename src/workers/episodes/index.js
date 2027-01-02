@@ -37,7 +37,7 @@ export function makeEpisodePgBossP ({ fastify }) {
         parentRequestId,
       })
 
-      const pg = fastify.pg
+      const pg = fastify.workerPg
       const episodeResult = await pg.query(SQL`
         select id from episodes where id = ${episodeId} and owner_id = ${userId}
       `)

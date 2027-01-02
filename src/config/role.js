@@ -10,14 +10,13 @@ export function assertRole (role) {
 /**
  * @param {object} environment
  * @param {string | undefined} [environment.APP_ROLE]
- * @param {string | undefined} [environment.NODE_ENV]
  * @param {string | undefined} [environment.ENV]
  * @returns {Role}
  */
 export function parseRoleFromEnvironment (environment) {
   const role = environment.APP_ROLE
   assertRole(role)
-  if (role === 'all' && (environment.NODE_ENV === 'production' || environment.ENV === 'production')) {
+  if (role === 'all' && environment.ENV === 'production') {
     throw new Error('APP_ROLE=all is not allowed in production; set APP_ROLE=api or APP_ROLE=worker')
   }
   return role

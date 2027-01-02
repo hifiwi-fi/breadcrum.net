@@ -49,7 +49,7 @@ export function makeBookmarkPgBossP ({ fastify }) {
       } = job.data
 
       const log = logger.child({ jobId: job.id, parentRequestId })
-      const pg = fastify.pg
+      const pg = fastify.workerPg
 
       const jobStartTime = performance.now()
       // Get full job metadata to access retry count

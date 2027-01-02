@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { parseEnv } from 'node:util'
 import { Client, escapeIdentifier } from 'pg'
 
-import { pgEnvSchema } from '#plugins/shared/pg.env-schema.js'
+import { apiPgEnvSchema } from '#plugins/api/pg.env-schema.js'
+import { devRoleUrls, ownerDatabaseUrlFromEnv, provisionDevDatabaseRoles } from '#lib/dev-db-roles.js'
 import { worktreeEnv } from './worktree-env.js'
 
 /** @import { QueryResult } from 'pg' */
@@ -108,7 +109,8 @@ async function main () {
     }
     const url = localDatabaseUrl(env['DATABASE_URL'] ?? '')
     if (connectionFields(url).database !== name) throw new Error('Worktree database settings do not match this worktree; no database dropped.')
-    await withAdmin(url, async client => {
+    const ownerUrl = localDatabaseUrl(ownerDatabaseUrlFromEnv(env, name).toString())
+    await withAdmin(ownerUrl, async client => {
       /** @type {QueryResult<{ comment: string | null }>} */
       const result = await client.query("select shobj_description(oid, 'pg_database') as comment from pg_database where datname = $1", [name])
       if (!result.rows[0]) return
@@ -125,16 +127,22 @@ async function main () {
   }
   const source = await readFile(join(main, '.env'), 'utf8')
   const env = parseEnv(source)
-  if ([env['ENV'], env['NODE_ENV'], process.env['ENV'], process.env['NODE_ENV']].includes('production')) {
+  if ([env['ENV'], process.env['ENV']].includes('production')) {
     throw new Error('Refusing to clone a database using production configuration.')
   }
-  const url = localDatabaseUrl(env['DATABASE_URL'] ?? pgEnvSchema.properties.DATABASE_URL.default)
-  const { host, port, user, password, database } = connectionFields(url)
+  const url = localDatabaseUrl(env['DATABASE_URL'] ?? apiPgEnvSchema.properties.DATABASE_URL.default)
+  const { database } = connectionFields(url)
   if (database.startsWith(prefix)) throw new Error('Refusing to use another worktree clone as the source database.')
-  url.pathname = `/${name}`
+  const ownerUrl = localDatabaseUrl(ownerDatabaseUrlFromEnv(env, database).toString())
+  const { host, port, user, password } = connectionFields(ownerUrl)
+  const cloneOwnerUrl = new URL(ownerUrl)
+  cloneOwnerUrl.pathname = `/${name}`
+  const roleUrls = devRoleUrls(cloneOwnerUrl)
   const config = worktreeEnv(source, {
     [marker]: name,
-    DATABASE_URL: url.toString(),
+    DATABASE_URL: roleUrls.databaseUrl,
+    WORKER_DATABASE_URL: roleUrls.workerDatabaseUrl,
+    PGBOSS_DATABASE_URL: roleUrls.pgbossDatabaseUrl,
     PGHOST: host,
     PGPORT: String(port),
     PGUSER: user,
@@ -142,12 +150,19 @@ async function main () {
     PGDATABASE: name,
     PGSSLMODE: 'disable',
   })
-  await withAdmin(url, async client => {
+  await withAdmin(ownerUrl, async client => {
     console.log(`Disconnecting clients from local source database ${database} before cloning.`)
     await client.query('select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()', [database])
     await client.query(`create database ${identifier} template ${escapeIdentifier(database)}`)
     try {
       await client.query(`comment on database ${identifier} is '${owner}'`)
+      const cloneClient = new Client({ ...connectionFields(cloneOwnerUrl), ssl: false, connectionTimeoutMillis: 5000 })
+      await cloneClient.connect()
+      try {
+        await provisionDevDatabaseRoles(cloneClient, { databaseName: name })
+      } finally {
+        await cloneClient.end()
+      }
       if (replaceSharedEnvLink) await unlink(envPath)
       await writeFile(envPath, config, { flag: 'wx', mode: 0o600 })
     } catch (error) {

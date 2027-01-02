@@ -25,7 +25,7 @@ test('skips missing episodes without skipping the rest of the batch', async () =
   const logged = []
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({ info: (/** @type {object} */ _fields, /** @type {string} */ message) => logged.push(message) }) },
-    pg: { query: async (/** @type {SqlStatement} */ query) => { checked.push(query); return { rows: [] } } },
+    workerPg: { query: async (/** @type {SqlStatement} */ query) => { checked.push(query); return { rows: [] } } },
   }))
 
   await makeEpisodePgBossP({ fastify })(jobs)
@@ -38,7 +38,7 @@ test('propagates episode lookup errors', async () => {
   const error = new Error('database unavailable')
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({}) },
-    pg: { query: async () => { throw error } },
+    workerPg: { query: async () => { throw error } },
   }))
 
   await rejects(makeEpisodePgBossP({ fastify })(jobs), error)

@@ -1,4 +1,4 @@
-import { PgClientAlias } from '#plugins/shared/pg.js'
+import { PgClient } from '#resources/types/pg-client.js'
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -12,7 +12,7 @@ declare module 'fastify' {
      * @returns The retrieved flag set.
      */
     getFlags(options: {
-      pgClient?: PgClientAlias;
+      pgClient?: PgClient;
       frontend?: boolean;
       backend?: boolean;
     }): Promise<Record<string, any>>;

@@ -36,7 +36,7 @@ Runtime uses `node --import ./src/otel.js node_modules/fastify-cli/cli.js start 
 The Node preload initializes telemetry before Fastify loads; the watch parent skips telemetry and its application child inherits the preload.
 Development selects `APP_ROLE=all` for one backend application process; production explicitly selects `APP_ROLE=api` or `APP_ROLE=worker` from the same image.
 `APP_ROLE` is required and must be `api`, `worker`, or `all`; missing/unknown roles fail startup, and `--role` flags are unsupported.
-Reject `all` when either `NODE_ENV=production` or `ENV=production`.
+Reject `all` when `ENV=production`; never rely on `NODE_ENV` for application environment checks.
 The runtime image runs the direct Node CLI command above without an implicit role default; callers must supply `APP_ROLE`.
 Fly process commands prefix that same command with `env APP_ROLE=api` and `env APP_ROLE=worker`; never set a global Fly `APP_ROLE` default.
 Only the `app` Fly process group is publicly routed; the worker group stays internal and continuously running.

@@ -25,3 +25,30 @@ Telemetry initializes through the Node preload `--import ./src/otel.js` before F
 The watch parent skips telemetry, while its application child inherits the preload.
 Keep telemetry cleanup coordinated with application shutdown; do not restore a custom `main.js` lifecycle or inspector.
 CLI `print-routes` and `print-plugins` use `APP_ROLE=api` without the preload, initialize configured dependencies, and close the app and its pools without starting listeners or exporters.
+
+## PostgreSQL query limits
+
+Migration 037 sets database defaults for new PostgreSQL sessions.
+Statements have a 60-second limit, lock waits have a 5-second limit per acquisition, and idle transactions have a 30-second limit.
+The database owner must run this migration.
+Record any existing database overrides before applying it so they can be restored if needed.
+
+API, worker, and pg-boss pools are registered by separate plugins so `APP_ROLE=api`, `APP_ROLE=worker`, and `APP_ROLE=all` always mirror production pool separation.
+`src/plugins/api/pg.js` registers `fastify.pg` from `DATABASE_URL` when `APP_ROLE` is `api` or `all`.
+`src/plugins/worker/pg.js` registers `fastify.workerPg` from `WORKER_DATABASE_URL` when `APP_ROLE` is `worker` or `all`.
+`src/plugins/shared/pgboss.js` connects using `PGBOSS_DATABASE_URL` with no fallback to `DATABASE_URL`.
+In production (`ENV=production`), `DATABASE_URL`, `WORKER_DATABASE_URL`, and `PGBOSS_DATABASE_URL` must be explicitly configured for the active role.
+
+For local development and CI, run `pnpm run provision-dev-db-roles` after `pnpm run migrate` as the database owner (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`).
+That script provisions `breadcrum_app_dev`, `breadcrum_worker_dev`, and `breadcrum_pgboss_dev` as non-superuser logins and applies the API role timeouts to `breadcrum_app_dev`.
+
+For a dedicated production API login, run `psql -v api_role=breadcrum_app -f src/scripts/configure-api-db-timeouts.sql` against the application database as a role authorized to configure that login.
+This gives API traffic a 10-second statement limit, a 2-second lock wait limit, and a 15-second idle transaction limit.
+When using PgBouncer, apply the role defaults to the login it uses on the PostgreSQL side and recycle its server connections.
+Verify the three settings with `show` through each actual connection path.
+Set a finite `query_wait_timeout` in PgBouncer to cap time spent waiting for a server connection.
+
+Run Fly release migrations through a direct PostgreSQL connection.
+Where a backfill or concurrent index build needs longer, use a bounded per-connection `PGOPTIONS` override, for example `PGOPTIONS='-c statement_timeout=900000 -c lock_timeout=15000'`.
+Choose a budget from the rehearsal for that release.
+If this stack ships first, renumber any pending migrations below 038 before releasing those branches.

@@ -14,7 +14,7 @@ test('skips missing bookmarks without skipping the rest of the batch', async () 
   const logged = []
   const fastify = /** @type {FastifyInstance} */ (/** @type {unknown} */ ({
     log: { child: () => ({ info: (/** @type {object} */ _fields, /** @type {string} */ message) => logged.push(message) }) },
-    pg: { query: async (/** @type {SqlStatement} */ query) => { checked.push(query); return { rows: [] } } },
+    workerPg: { query: async (/** @type {SqlStatement} */ query) => { checked.push(query); return { rows: [] } } },
     pgboss: { boss: { getJobById: async () => null } },
   }))
   const handler = makeBookmarkPgBossP({ fastify })

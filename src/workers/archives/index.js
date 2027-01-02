@@ -32,7 +32,7 @@ export function makeArchivePgBossP ({ fastify }) {
         parentRequestId,
       } = job.data
       const log = logger.child({ jobId: job.id, parentRequestId })
-      const pg = fastify.pg
+      const pg = fastify.workerPg
 
       const archiveResult = await pg.query(SQL`
         select id from archives where id = ${archiveId} and owner_id = ${userId}
