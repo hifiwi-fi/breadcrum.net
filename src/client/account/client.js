@@ -17,6 +17,7 @@ import { EmailField } from './email/email-field.js'
 import { DisabledField } from './disabled/disabled-field.js'
 import { AuthTokens } from './auth-tokens/auth-tokens-field.js'
 import { PasskeysField } from './passkeys/passkeys-field.js'
+import { OfflinePwaField } from './offline-pwa-field.js'
 import { mountPage } from '#client/lib/mount-page.js'
 
 /** @type {FunctionComponent} */
@@ -70,6 +71,7 @@ export const Page = () => {
           `
           : null
         }
+        <${OfflinePwaField} />
         <${AuthTokens} />
       </dl>
     </div>

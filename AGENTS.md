@@ -563,8 +563,9 @@ Keep focused consumer types and explicit `dataDeps`; derived data belongs in `da
 `src/client/blog/archives.pages.js` owns generated year indexes, including preserved published archive URLs; do not add manual year placeholders.
 
 Use the native `src/client/service-worker.js` entrypoint and keep the webmanifest in its separate template.
-The worker remains network-only, with no offline caching or fetch interception.
-Do not enable the DOMStack manifest pipeline or generate an asset inventory; the existing PWA webmanifest is separate and remains enabled.
+Use the DOMStack manifest hook to embed the finalized static precache policy in the native worker for one-shot builds; do not publish a separate asset inventory.
+Watch builds must not enable offline caching.
+Keep API and admin requests network-only and do not cache user data or mutations.
 Run `node --test --test-reporter=dot src/client src/test/client-build.test.js` for isolated collection, full-build, and watch regression coverage.
 
 ## Preact/HTM Template Constraints
