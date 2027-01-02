@@ -49,7 +49,7 @@ export async function putAdminFlags (fastify, _opts) {
     },
     // Get flags
     async function putAdminFlagsHandler (request, _reply) {
-      return fastify.pg.transact(async client => {
+      return fastify.maintenancePg.transact(async client => {
         // TODO: Fix ANY
         const requestFlags = /** @type {Record<string, any>} */ (request.body)
         const updateFlags = []

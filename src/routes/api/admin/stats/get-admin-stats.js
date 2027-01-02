@@ -88,7 +88,7 @@ export async function getAdminStats (fastify, _opts) {
       `
 
       /** @type {QueryResult<BookmarkStatRow>} */
-      const monthBookmarkCountResults = await fastify.pg.query(monthBookmarkCountQuery)
+      const monthBookmarkCountResults = await fastify.maintenancePg.query(monthBookmarkCountQuery)
 
       const totalCountQuery = SQL`
         select count(*) as bookmark_count
@@ -96,7 +96,7 @@ export async function getAdminStats (fastify, _opts) {
       `
 
       /** @type {QueryResult<TotalBookmarksRow>} */
-      const totalCountResults = await fastify.pg.query(totalCountQuery)
+      const totalCountResults = await fastify.maintenancePg.query(totalCountQuery)
 
       const totalUsersQuery = SQL`
         select count(*) as users_count
@@ -104,11 +104,11 @@ export async function getAdminStats (fastify, _opts) {
       `
 
       /** @type {QueryResult<TotalUsersRow>} */
-      const totalUsersQueryResults = await fastify.pg.query(totalUsersQuery)
+      const totalUsersQueryResults = await fastify.maintenancePg.query(totalUsersQuery)
 
       const countsQuery = await getCountsSqlText()
       /** @type {QueryResult<CumulativeCountRawRow>} */
-      const countsResults = await fastify.pg.query(countsQuery)
+      const countsResults = await fastify.maintenancePg.query(countsQuery)
 
       /** @type {Map<string, YearCountMap>} */
       const countsByLabel = new Map()

@@ -16,6 +16,7 @@ test('account links store only digests and can be consumed once', async t => {
     ...config({
       DATABASE_URL: fixture.databaseUrl,
       WORKER_DATABASE_URL: fixture.workerDatabaseUrl,
+      MAINTENANCE_DATABASE_URL: fixture.maintenanceDatabaseUrl,
       PGBOSS_DATABASE_URL: fixture.pgbossDatabaseUrl,
       REDIS_CACHE_URL: fixture.redisUrl,
     }),

@@ -18,7 +18,7 @@ export function makeStaleResolutionCleanupP ({ fastify }) {
   return async function staleResolutionCleanupP (jobs) {
     for (const job of jobs) {
       const log = logger.child({ jobId: job.id })
-      const pg = fastify.workerPg
+      const pg = fastify.maintenancePg
       const jobStartTime = performance.now()
 
       log.info('Starting stale resolution cleanup job')

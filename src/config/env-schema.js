@@ -16,6 +16,7 @@ import { rateLimitEnvSchema } from '#plugins/api/rate-limit.env-schema.js'
 import { swaggerEnvSchema } from '#plugins/api/swagger.env-schema.js'
 import { ytDlpEnvSchema } from '#plugins/api/yt-dlp.env-schema.js'
 import { otelMetricsEnvSchema } from '#plugins/shared/otel-metrics.env-schema.js'
+import { maintenancePgEnvSchema } from '#plugins/shared/pg-maintenance.env-schema.js'
 import { pgEnvSchema } from '#plugins/shared/pg.env-schema.js'
 import { pgbossSharedEnvSchema } from '#plugins/shared/pgboss.env-schema.js'
 import { redisEnvSchema } from '#plugins/shared/redis.env-schema.js'
@@ -26,6 +27,7 @@ import { roleDefaults } from './role.js'
 
 const common = mergeEnvSchemas(/** @type {const} */ ([
   pgEnvSchema,
+  maintenancePgEnvSchema,
   pgbossSharedEnvSchema,
   redisEnvSchema,
   otelMetricsEnvSchema,
