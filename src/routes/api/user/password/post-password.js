@@ -1,4 +1,5 @@
-import { verifyOneTimeToken } from '#lib/auth-tokens.js'
+import { withTenant } from '#lib/tenant-db.js'
+import { hashToken, verifyOneTimeToken } from '#lib/auth-tokens.js'
 import SQL from '@nearform/sql'
 import { getPasswordHashQuery } from './password-hash.js'
 import { userEditableUserProps } from '../schemas/user-base.js'
@@ -53,10 +54,12 @@ export async function postPasswordRoute (fastify, _opts) {
       },
     },
     async function postEmailHandler (request, reply) {
-      const tx = await fastify.pg.transact(async client => {
-        const now = new Date()
-        const { password, userId, token } = request.body
-
+      const { password, userId, token } = request.body
+      const { rows } = await fastify.pg.query(SQL`
+        select breadcrum_auth.reset_matches(${userId}, ${hashToken(token)}) as matches
+      `)
+      if (!rows[0]?.matches) return reply.forbidden('Invalid password reset token')
+      const tx = await withTenant(fastify.pg, userId, async client => {
         const resetVerifyQuery = SQL`
           select id, email, username, email_confirmed, password_reset_token, password_reset_token_exp
           from users
@@ -74,7 +77,7 @@ export async function postPasswordRoute (fastify, _opts) {
           })
         }
 
-        if (!user.password_reset_token_exp || now > user.password_reset_token_exp) {
+        if (!user.password_reset_token_exp || new Date() > user.password_reset_token_exp) {
           return /** @type {const} */ ({
             ok: false,
             message: 'Expired password reset token',

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { Client as PgClient } from 'pg'
 import { setTimeout as delay } from 'node:timers/promises'
 import { PgBoss } from 'pg-boss'
 import { Client, MockAgent } from 'undici'
@@ -162,12 +163,14 @@ test('unified role application integration', { timeout: 120000 }, async t => {
     const app = await createApp({ role: 'all', config, serverOptions: { logger: false } })
     t.after(() => app.close())
     assert.equal(Object.keys(app.pgboss.workers).length, 5)
+    const owner = new PgClient({ connectionString: fixture.ownerDatabaseUrl, ssl: false })
+    await owner.connect()
     /** @type {QueryResult<{id: string}>} */
-    const users = await app.pg.query("insert into users (username, email, password) values ('runtime', 'runtime@example.invalid', 'not-a-login-password') returning id")
+    const users = await owner.query("insert into users (username, email, password) values ('runtime', 'runtime@example.invalid', 'not-a-login-password') returning id")
     const user = users.rows[0]
     assert.ok(user)
     /** @type {QueryResult<{jti: string}>} */
-    const tokens = await app.pg.query("insert into auth_tokens (owner_id, source) values ($1, 'api') returning jti", [user.id])
+    const tokens = await owner.query("insert into auth_tokens (owner_id, source) values ($1, 'api') returning jti", [user.id])
     const token = tokens.rows[0]
     assert.ok(token)
     const authorization = `Bearer ${app.jwt.sign({ id: user.id, username: 'runtime', jti: token.jti })}`
@@ -212,8 +215,9 @@ test('unified role application integration', { timeout: 120000 }, async t => {
       assert.equal(job?.state, 'completed')
     }, { timeout: 10000, interval: 50 })
     /** @type {QueryResult<{title: string, done: boolean}>} */
-    const bookmarks = await app.pg.query('select title, done from bookmarks where id = $1', [body.data.id])
+    const bookmarks = await owner.query('select title, done from bookmarks where id = $1', [body.data.id])
     assert.deepEqual(bookmarks.rows, [{ title: 'Unified runtime integration', done: true }])
+    await owner.end()
     upstream.assertNoPendingInterceptors()
     await app.close()
     await fixture.assertDisconnected()

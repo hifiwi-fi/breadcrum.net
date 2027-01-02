@@ -1,3 +1,4 @@
+/** @import { QueryResult } from 'pg' */
 /**
  * @import { PgClient } from '../types/pg-client.js'
  * @import { MediumTypes } from './yt-dlp-api-client.js'
@@ -47,7 +48,9 @@ export async function createEpisode ({
           returning id, type, medium, podcast_feed_id, url;
           `
 
+  /** @type {QueryResult<CreatedEpisode>} */
   const episodeResults = await client.query(createEpisodeQuery)
   const episode = episodeResults.rows[0]
+  if (!episode) throw new Error('Failed to create episode')
   return episode
 }

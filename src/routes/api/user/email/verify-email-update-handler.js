@@ -1,3 +1,4 @@
+/** @import { QueryResult } from 'pg' */
 import { verifyOneTimeToken } from '#lib/auth-tokens.js'
 /**
  * @import { FastifyReply } from 'fastify'
@@ -29,6 +30,7 @@ export async function verifyEmailUpdateHandler ({
     fetch first row only for update;
   `
 
+  /** @type {QueryResult<{pending_email_update: string | null, pending_email_update_token: string | null, pending_email_update_token_exp: Date | null}>} */
   const results = await client.query(updateVerifyQuery)
   const user = results.rows.pop()
 
@@ -44,15 +46,8 @@ export async function verifyEmailUpdateHandler ({
     return reply.forbidden('Expired email update confirmation token')
   }
 
-  const existingUserEmailQuery = SQL`
-    select id, email
-    from users
-    where email = ${user.pending_email_update}
-    fetch first row only;
-  `
-
-  const existingUserEmailResults = await client.query(existingUserEmailQuery)
-  const hasExistingUserEmail = existingUserEmailResults.rows.length > 0
+  const { rows } = await client.query(SQL`select breadcrum_auth.email_exists(${user.pending_email_update}) as taken`)
+  const hasExistingUserEmail = rows[0]?.['taken'] === true
 
   if (hasExistingUserEmail) {
     return reply.forbidden('An account already exists with the new email address')
@@ -75,8 +70,10 @@ export async function verifyEmailUpdateHandler ({
     returning email, email_confirmed;
   `
 
+  /** @type {QueryResult<{email: string, email_confirmed: boolean}>} */
   const queryResults = await client.query(updateQuery)
   const updatedUser = queryResults.rows.pop()
+  if (!updatedUser) return reply.notFound('User not found')
 
   reply.code(202)
 

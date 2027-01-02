@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import * as assert from 'node:assert'
 import SQL from '@nearform/sql'
+import { Client } from 'pg'
+import { loadEnvironment } from '#config/config.js'
+import { ownerDatabaseUrlFromEnv } from '#lib/dev-db-roles.js'
 
 /**
  * @import { AuthTokenSource } from './schemas/auth-token-base.js'
@@ -65,8 +68,8 @@ export async function createTestUser (app, t) {
   // Setup cleanup
   t.after(async () => {
     if (userId) {
-      await app.pg.query('DELETE FROM auth_tokens WHERE owner_id = $1', [userId])
-      await app.pg.query('DELETE FROM users WHERE id = $1', [userId])
+      await app.maintenancePg.query('DELETE FROM auth_tokens WHERE owner_id = $1', [userId])
+      await app.maintenancePg.query('DELETE FROM users WHERE id = $1', [userId])
     }
   })
 
@@ -116,28 +119,33 @@ export async function createMultipleTokens (app, username, password, count) {
 
 /**
  * Creates tokens with specific last_seen dates
- * @param {import('fastify').FastifyInstance} app
+ * @param {import('fastify').FastifyInstance} _app
  * @param {string} userId
  * @param {Array<{daysAgo: number, source?: AuthTokenSource }>} tokenSpecs
  * @returns {Promise<Array<{jti: string, last_seen: Date}>>}
  */
-export async function createTokensWithDates (app, userId, tokenSpecs) {
+export async function createTokensWithDates (_app, userId, tokenSpecs) {
   const now = new Date()
   const tokens = []
+  const owner = new Client({ connectionString: ownerDatabaseUrlFromEnv(loadEnvironment()).toString(), ssl: false })
+  await owner.connect()
+  try {
+    for (const spec of tokenSpecs) {
+      const lastSeen = new Date(now.getTime() - spec.daysAgo * 24 * 60 * 60 * 1000)
+      const source = spec.source ?? 'web'
+      const jti = randomUUID()
 
-  for (const spec of tokenSpecs) {
-    const lastSeen = new Date(now.getTime() - spec.daysAgo * 24 * 60 * 60 * 1000)
-    const source = spec.source ?? 'web'
-    const jti = randomUUID()
+      const query = SQL`
+         INSERT INTO auth_tokens (jti, owner_id, created_at, last_seen, user_agent, ip, source)
+         VALUES (${jti}, ${userId}, ${lastSeen}, ${lastSeen}, ${'Test Agent'}, ${'127.0.0.1'}, ${source})
+       `
 
-    const query = SQL`
-       INSERT INTO auth_tokens (jti, owner_id, created_at, last_seen, user_agent, ip, source)
-       VALUES (${jti}, ${userId}, ${lastSeen}, ${lastSeen}, ${'Test Agent'}, ${'127.0.0.1'}, ${source})
-     `
+      await owner.query(query)
 
-    await app.pg.query(query)
-
-    tokens.push({ jti, last_seen: lastSeen })
+      tokens.push({ jti, last_seen: lastSeen })
+    }
+  } finally {
+    await owner.end()
   }
 
   return tokens

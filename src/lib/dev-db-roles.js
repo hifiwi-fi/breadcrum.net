@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { escapeIdentifier, escapeLiteral } from 'pg'
 
 /** @import { Client } from 'pg' */
@@ -80,11 +81,6 @@ export async function provisionDevDatabaseRoles (client, { databaseName }) {
   await client.query(`grant connect on database ${dbIdent} to ${appIdent}, ${workerIdent}, ${maintenanceIdent}, ${pgbossIdent}`)
   // pg-boss runs `create schema if not exists pgboss` on startup, which requires database CREATE privilege.
   await client.query(`grant create on database ${dbIdent} to ${pgbossIdent}`)
-  await client.query(`grant usage on schema public to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
-  await client.query(`grant select, insert, update, delete on all tables in schema public to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
-  await client.query(`grant usage, select on all sequences in schema public to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
-  await client.query(`alter default privileges in schema public grant select, insert, update, delete on tables to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
-  await client.query(`alter default privileges in schema public grant usage, select on sequences to ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
 
   const pgbossSchema = await client.query("select 1 from pg_namespace where nspname = 'pgboss_v11'")
   if (pgbossSchema.rowCount === 0) {
@@ -131,9 +127,22 @@ export async function provisionDevDatabaseRoles (client, { databaseName }) {
     `)
   }
 
-  await client.query(`grant usage on schema pgboss_v11 to ${maintenanceIdent}`)
-  await client.query(`grant select on all tables in schema pgboss_v11 to ${maintenanceIdent}`)
-  await client.query(`alter default privileges for role ${pgbossIdent} in schema pgboss_v11 grant select on tables to ${maintenanceIdent}`)
+  // Apply least-privilege NOLOGIN group roles and strip any prior direct dev grants so RLS applies strictly.
+  const provisioningSql = await readFile(new URL('../scripts/provision-tenant-db-roles.sql', import.meta.url), 'utf8')
+  await client.query(provisioningSql)
+  await client.query(`revoke all on all tables in schema public from ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`revoke all on all sequences in schema public from ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`revoke all on schema public from ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`revoke all on all tables in schema pgboss_v11 from ${maintenanceIdent}`)
+  await client.query(`revoke all on schema pgboss_v11 from ${maintenanceIdent}`)
+  await client.query(`alter default privileges in schema public revoke all on tables from ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`alter default privileges in schema public revoke all on sequences from ${appIdent}, ${workerIdent}, ${maintenanceIdent}`)
+  await client.query(`alter default privileges for role ${pgbossIdent} in schema pgboss_v11 revoke all on tables from ${maintenanceIdent}`)
+
+  await client.query(`grant breadcrum_app to ${appIdent}`)
+  await client.query(`grant breadcrum_worker to ${workerIdent}`)
+  await client.query(`grant breadcrum_maintenance to ${maintenanceIdent}`)
+  await client.query(`alter default privileges for role ${pgbossIdent} in schema pgboss_v11 grant select on tables to breadcrum_maintenance`)
 
   for (const [setting, value] of /** @type {const} */ ([
     ['statement_timeout', '10s'],

@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { loadConfig } from '#config/config.js'
+import { loadEnvironment } from '#config/config.js'
+import { ownerDatabaseUrlFromEnv } from '#lib/dev-db-roles.js'
 
 /** @param {string} constraint */
 const foreignKey = constraint => ({ code: '23503', constraint })
 
 test('schema rejects cross-tenant references and scopes tag pruning', async t => {
-  const client = new Client({ connectionString: loadConfig('api').DATABASE_URL, ssl: false })
+  const client = new Client({ connectionString: ownerDatabaseUrlFromEnv(loadEnvironment()).toString(), ssl: false })
   await client.connect()
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
   const alice = randomUUID()

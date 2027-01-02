@@ -43,14 +43,14 @@ export async function createTestUser (app, t, options = {}) {
 
   // Set admin role if requested
   if (admin) {
-    await app.pg.query('UPDATE users SET admin = true WHERE id = $1', [userId])
+    await app.maintenancePg.query('UPDATE users SET admin = true WHERE id = $1', [userId])
   }
 
   // Setup cleanup
   t.after(async () => {
     if (userId) {
-      await app.pg.query('DELETE FROM auth_tokens WHERE owner_id = $1', [userId])
-      await app.pg.query('DELETE FROM users WHERE id = $1', [userId])
+      await app.maintenancePg.query('DELETE FROM auth_tokens WHERE owner_id = $1', [userId])
+      await app.maintenancePg.query('DELETE FROM users WHERE id = $1', [userId])
     }
   })
 

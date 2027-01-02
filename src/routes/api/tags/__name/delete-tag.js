@@ -1,3 +1,4 @@
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 
 /**
@@ -35,7 +36,7 @@ export async function deleteTag (fastify, _opts) {
           AND owner_id =${userId};
       `
 
-      await fastify.pg.query(query)
+      await tenantDb(fastify.pg, request.user.id).query(query)
 
       reply.status(202)
       return {

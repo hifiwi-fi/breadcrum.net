@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import SQL from '@nearform/sql'
+import { tenantDb } from '#lib/tenant-db.js'
 
 /**
  * @import { FastifyInstance } from 'fastify'
+ * @import { QueryResult } from 'pg'
  * @import { strict as assertStrict } from 'node:assert'
  */
 
@@ -65,8 +67,10 @@ export async function createTestPasskey (app, userId, options = {}) {
     returning id, user_id, credential_id, name, created_at, counter
   `
 
-  const result = await app.pg.query(query)
+  /** @type {QueryResult<{id: string, user_id: string, credential_id: string, name: string, created_at: Date, counter: number}>} */
+  const result = await tenantDb(app.pg, userId).query(query)
   const row = result.rows[0]
+  if (!row) throw new Error('Failed to create test passkey')
 
   return {
     id: row.id,
@@ -91,8 +95,9 @@ export async function getPasskeyCount (app, userId) {
     where user_id = ${userId}
   `
 
-  const result = await app.pg.query(query)
-  return parseInt(result.rows[0].count, 10)
+  /** @type {QueryResult<{count: string}>} */
+  const result = await tenantDb(app.pg, userId).query(query)
+  return parseInt(result.rows[0]?.count ?? '0', 10)
 }
 
 /**
@@ -107,7 +112,7 @@ export async function deleteAllPasskeys (app, userId) {
     where user_id = ${userId}
   `
 
-  const result = await app.pg.query(query)
+  const result = await tenantDb(app.pg, userId).query(query)
   return result.rowCount ?? 0
 }
 

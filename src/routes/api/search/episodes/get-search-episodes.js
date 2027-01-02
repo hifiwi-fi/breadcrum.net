@@ -1,3 +1,5 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 import { getSearchEpisodesQuery } from './get-search-episodes-query.js'
 
 /**
@@ -171,7 +173,8 @@ export async function getSearchEpisodes (fastify, _opts) {
         reverse,
       })
 
-      const results = await fastify.pg.query(episodesQuery)
+      /** @type {QueryResult<{id: string, rank: number}>} */
+      const results = await tenantDb(fastify.pg, request.user.id).query(episodesQuery)
 
       const top = !rank || (!rank && !id) || (reverse && results.rows.length <= perPage)
       const bottom = !reverse && results.rows.length <= perPage

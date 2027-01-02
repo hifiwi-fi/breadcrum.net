@@ -49,23 +49,7 @@ export default async function loginRoutes (fastify, _opts) {
       const user = request.body.user
       const password = request.body.password
 
-      const isEmail = user.includes('@')
-
-      const query = SQL`
-      select
-        id,
-        email,
-        username,
-        email_confirmed,
-        newsletter_subscription,
-        admin,
-        created_at,
-        updated_at
-      from users
-      where ${isEmail ? SQL`email = ${user}` : SQL`username = ${user}`}
-      and password = crypt(${password}, password)
-      limit 1;
-      `
+      const query = SQL`select * from breadcrum_auth.password_login(${user}, ${password})`
 
       const { rows } = await fastify.pg.query(query)
 

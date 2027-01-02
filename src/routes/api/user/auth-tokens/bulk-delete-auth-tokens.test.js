@@ -1,5 +1,6 @@
 import { test, suite } from 'node:test'
 import assert from 'node:assert'
+import { tenantDb } from '#lib/tenant-db.js'
 import { build } from '#test/helper.js'
 import {
   createTestUser,
@@ -384,7 +385,7 @@ await suite('bulk delete auth tokens', async () => {
       ])
 
       // Protect the middle token
-      await app.pg.query(
+      await tenantDb(app.pg, user.userId).query(
         'UPDATE auth_tokens SET protect = true WHERE jti = $1',
         [tokens?.[1]?.jti]
       )
@@ -408,7 +409,7 @@ await suite('bulk delete auth tokens', async () => {
       assert.strictEqual(deleteBody.deleted_count, 2, 'Should delete only unprotected tokens')
 
       // Verify protected token still exists
-      const checkQuery = await app.pg.query(
+      const checkQuery = await tenantDb(app.pg, user.userId).query(
         'SELECT jti FROM auth_tokens WHERE jti = $1',
         [tokens?.[1]?.jti]
       )
@@ -426,7 +427,7 @@ await suite('bulk delete auth tokens', async () => {
       ])
 
       // Protect one token
-      await app.pg.query(
+      await tenantDb(app.pg, user.userId).query(
         'UPDATE auth_tokens SET protect = true WHERE jti = $1',
         [tokens?.[0]?.jti]
       )

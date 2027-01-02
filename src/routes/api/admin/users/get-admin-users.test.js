@@ -1,6 +1,7 @@
 import { test, suite } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { build } from '#test/helper.js'
+import { tenantDb } from '#lib/tenant-db.js'
 import { createTestUser } from '../pgboss/pgboss-test-utils.js'
 
 /**
@@ -37,8 +38,8 @@ await suite('admin users geoip', async () => {
     await t.test('returns geoip enrichment for last seen and registration IPs', async (t) => {
       const adminUser = await createTestUser(app, t, { admin: true })
 
-      await app.pg.query('UPDATE users SET registration_ip = $1 WHERE id = $2', ['2.2.2.2', adminUser.userId])
-      await app.pg.query('UPDATE auth_tokens SET ip = $1 WHERE owner_id = $2', ['1.1.1.1', adminUser.userId])
+      await app.maintenancePg.query('UPDATE users SET registration_ip = $1 WHERE id = $2', ['2.2.2.2', adminUser.userId])
+      await tenantDb(app.pg, adminUser.userId).query('UPDATE auth_tokens SET ip = $1 WHERE owner_id = $2', ['1.1.1.1', adminUser.userId])
 
       const response = await app.inject({
         method: 'GET',

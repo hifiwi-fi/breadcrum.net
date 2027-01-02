@@ -4,6 +4,7 @@
  * @import { FastifyPluginAsyncJsonSchemaToTs } from '@fastify/type-provider-json-schema-to-ts'
  * @import { SchemaBookmarkRead } from './schemas/schema-bookmark-read.js'
  */
+import { withTenant } from '#lib/tenant-db.js'
 import { oneLineTrim } from 'common-tags'
 import { getBookmark } from './get-bookmarks-query.js'
 import { createBookmark } from './put-bookmark-query.js'
@@ -111,44 +112,46 @@ export async function putBookmarks (fastify, _opts) {
       }),
     },
     async function createBookmarkHandler (request, reply) {
-      return fastify.pg.transact(async client => {
-        const userId = request.user.id
+      const userId = request.user.id
 
-        const {
-          note,
-          toread,
-          sensitive,
-          tags = [],
-          archive_urls = [],
-          summary,
-        } = request.body
+      const {
+        note,
+        toread,
+        sensitive,
+        tags = [],
+        archive_urls = [],
+        summary,
+      } = request.body
 
-        const submittedUrlString = request.body.url
-        const submittedTitle = request.body.title
+      const submittedUrlString = request.body.url
+      const submittedTitle = request.body.title
 
-        let submittedUrl
-        try {
-          submittedUrl = new URL(submittedUrlString)
-        } catch (err) {
-          return reply.badRequest('Invalid URL format')
-        }
+      let submittedUrl
+      try {
+        submittedUrl = new URL(submittedUrlString)
+      } catch (err) {
+        return reply.badRequest('Invalid URL format')
+      }
 
-        const {
-          update,
-          meta,
-          episode,
-          archive,
-          normalize,
-          exact_url: exactUrl,
-        } = request.query
+      const {
+        update,
+        meta,
+        episode,
+        archive,
+        normalize,
+        exact_url: exactUrl,
+      } = request.query
 
-        const shouldNormalize = exactUrl ? false : normalize
+      const shouldNormalize = exactUrl ? false : normalize
 
-        // This will be the one possibly slow step
-        // This needs to happen on create for de-dupe behavior
-        const workingUrl = shouldNormalize ? await normalizeURL(submittedUrl, { cache: fastify.cache, logger: request.log }) : submittedUrl
-        const workingUrlString = shouldNormalize ? workingUrl.toString() : submittedUrlString
+      // This will be the one possibly slow step
+      // This needs to happen on create for de-dupe behavior
+      const workingUrl = shouldNormalize ? await normalizeURL(submittedUrl, { cache: fastify.cache, logger: request.log }) : submittedUrl
+      const workingUrlString = shouldNormalize ? workingUrl.toString() : submittedUrlString
 
+      /** @type {Array<() => Promise<unknown>>} */
+      const jobs = []
+      const outcome = await withTenant(fastify.pg, userId, async client => {
         const maybeResult = await getBookmark({
           fastify,
           pg: client,
@@ -160,16 +163,9 @@ export async function putBookmarks (fastify, _opts) {
 
         if (maybeResult) {
           if (update) {
-            reply.redirect(`/api/bookmarks/${maybeResult.id}`, 308)
-            return
-          } else {
-            reply.status(200)
-            return /** @type {const} */ ({
-              status: 'nochange',
-              site_url: `${fastify.config.TRANSPORT}://${fastify.config.HOST}/bookmarks/b?id=${maybeResult.id}`,
-              data: maybeResult,
-            })
+            return /** @type {const} */ ({ kind: 'redirect', id: maybeResult.id })
           }
+          return /** @type {const} */ ({ kind: 'nochange', bookmark: maybeResult })
         }
 
         // Title will fallback to just being the URL on create
@@ -191,12 +187,10 @@ export async function putBookmarks (fastify, _opts) {
           tags
         })
 
-        // Commit bookmark create for background job lookup
-        await client.query('commit')
         fastify.otel.bookmarkCreatedCounter.add(1)
 
         if (meta || episode || archive) {
-          await fastify.pgboss.queues.resolveBookmarkQ.send({
+          jobs.push(() => fastify.pgboss.queues.resolveBookmarkQ.send({
             data: {
               userId,
               url: workingUrlString,
@@ -213,12 +207,13 @@ export async function putBookmarks (fastify, _opts) {
                 summary,
               }
             }
-          })
+          }))
         }
 
         // Look up the newly created bookmark instead of trying to re-assemble it here.
         const createdBookmark = await getBookmark({
           fastify,
+          pg: client,
           ownerId: userId,
           bookmarkId: bookmark.id,
           sensitive: true,
@@ -229,12 +224,27 @@ export async function putBookmarks (fastify, _opts) {
           throw new Error('Bookmark was not created')
         }
 
-        await reply.status(201).send(/** @type {const} */ ({
-          status: 'created',
-          site_url: `${fastify.config.TRANSPORT}://${fastify.config.HOST}/bookmarks/b?id=${bookmark.id}`,
-          data: createdBookmark,
-        }))
+        return /** @type {const} */ ({ kind: 'created', bookmark: createdBookmark })
       })
+
+      if (outcome.kind === 'redirect') {
+        return reply.redirect(`/api/bookmarks/${outcome.id}`, 308)
+      }
+      if (outcome.kind === 'nochange') {
+        return reply.status(200).send(/** @type {const} */ ({
+          status: 'nochange',
+          site_url: `${fastify.config.TRANSPORT}://${fastify.config.HOST}/bookmarks/b?id=${outcome.bookmark.id}`,
+          data: outcome.bookmark,
+        }))
+      }
+
+      for (const enqueue of jobs) await enqueue()
+
+      return reply.status(201).send(/** @type {const} */ ({
+        status: 'created',
+        site_url: `${fastify.config.TRANSPORT}://${fastify.config.HOST}/bookmarks/b?id=${outcome.bookmark.id}`,
+        data: outcome.bookmark,
+      }))
     }
   )
 }

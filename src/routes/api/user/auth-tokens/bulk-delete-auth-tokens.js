@@ -1,3 +1,5 @@
+/** @import { QueryResult } from 'pg' */
+import { tenantDb } from '#lib/tenant-db.js'
 import SQL from '@nearform/sql'
 import { schemaBulkDeleteRequest } from './schemas/schema-bulk-delete-request.js'
 import { schemaBulkDeleteResponse } from './schemas/schema-bulk-delete-response.js'
@@ -60,7 +62,8 @@ export async function bulkDeleteAuthTokens (fastify, _opts) {
         ORDER BY last_seen ASC
       `
 
-      const tokensToDelete = await fastify.pg.query(selectQuery)
+      /** @type {QueryResult<{jti: string, last_seen: string}>} */
+      const tokensToDelete = await tenantDb(fastify.pg, request.user.id).query(selectQuery)
 
       // If dry run, return what would be deleted without actually deleting
       if (dryRun) {
@@ -89,7 +92,7 @@ export async function bulkDeleteAuthTokens (fastify, _opts) {
           AND protect = FALSE
       `
 
-      const deleteResult = await fastify.pg.query(deleteQuery)
+      const deleteResult = await tenantDb(fastify.pg, request.user.id).query(deleteQuery)
 
       return reply.code(200).send({
         deleted_count: deleteResult.rowCount ?? 0,
